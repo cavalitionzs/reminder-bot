@@ -1,6 +1,6 @@
 # Discord Reminder Bot, Serverless version (Vercel + external cron)
 
-A weekly reminder bot that runs **entirely on Vercel**, with no server or always-on process.
+A weekly, daily, or one-time reminder bot that runs **entirely on Vercel**, with no server or always-on process.
 
 ## How it works
 
@@ -21,6 +21,34 @@ Why an external cron: the built-in Vercel cron on the Hobby plan may only run on
 - **Atomic anti-duplicate:** a reminder is "claimed" in the database before it is sent, so two overlapping cron calls can never send it twice. If sending fails, the claim is released and retried on the next minute.
 - The timestamp in the message uses the **actual scheduled time**, not the time the message was sent.
 - `/reminder list` now also shows the mentioned role.
+- **Weekly, daily, or one-time:** see [Repeat modes](#repeat-modes).
+
+## Repeat modes
+
+Weekly repeats belong to **`/reminder add`** only. `/maintenance_schedule` has no `weekday` option and never repeats weekly.
+
+**`/reminder add`** supports three modes, chosen with the optional `weekday` and `date` options (give at least one of them):
+
+| Mode | How to enter it | Example |
+|---|---|---|
+| **Weekly** | `weekday` = a weekday, no `date` | `/reminder add weekday:Friday time:07:35 channel:#boss-schedule message:testing timezone:UTC` fires **every Friday** |
+| **Daily** | `weekday` = **Every day (daily)**, no `date` | `/reminder add weekday:Every day time:09:00 channel:#announcements message:hello` fires **every day** |
+| **One-time** | `date` only (`weekday` is worked out from the date) | `/reminder add date:2026-11-19 time:09:00 channel:#announcements message:hello` fires **once**, on Thursday 19 November 2026 at 09:00, and not again the following Thursday |
+
+**`/maintenance_schedule`** (time is always UTC) supports two modes, chosen with the optional `date` option:
+
+| Mode | How to enter it | Example |
+|---|---|---|
+| **Daily** | no `date` | `/maintenance_schedule time:09:00 channel:#announcements` fires **every day** at 09:00 UTC |
+| **One day only** | `date` | `/maintenance_schedule date:2026-11-19 time:09:00 channel:#announcements message:Maintenance Update Complete!` fires **once**, on 19 November 2026 at 09:00 UTC |
+
+Details:
+- `date` accepts `YYYY-MM-DD` or `19 November 2026`. It is interpreted in the reminder's timezone (always UTC for `/maintenance_schedule`).
+- With a `date`, `weekday` is not needed. If you set one anyway it must match the date (e.g. `Friday` + `2026-11-19` is refused, because that date is a Thursday), which catches typos. The date and time must be in the future.
+- `/reminder add` with neither `weekday` nor `date` is refused with a message asking you to choose a repeat mode, so a reminder never silently becomes daily. `/maintenance_schedule` without a `date` is daily by design.
+- A one-time reminder is switched off automatically after it is sent, and it disappears from `/reminder list`. If it was missed (for example the cron service was down past `CATCHUP_MINUTES`), it is switched off instead of lingering.
+- Storage: `run_date` set = one-time, `weekday` NULL = daily, `weekday` 1-7 = weekly.
+- `/maintenance_schedule` has no `timezone` option because maintenance times are always UTC. `/reminder add` keeps its `timezone` option.
 
 ## Maintenance Schedule feature
 
@@ -29,14 +57,14 @@ Three additional slash commands (registered together with `/reminder` by `npm ru
 | Command | Purpose |
 |---|---|
 | `/find_schedule` | Reads the Notices tab of The Seven Deadly Sins: Origin using the logic in `lib/maintenance_checker.js`, finds the **Maintenance Schedule** article, and replies with the hour the maintenance **ends**, e.g. `09:00 UTC`. The reply is a "thinking..." message that is replaced by the result, because reading the site can take longer than Discord's 3-second limit. |
-| `/maintenance_schedule` | Adds a weekly reminder for a maintenance schedule. Options: `weekday`, `time` (**UTC**, e.g. `09:00`; `09:00 UTC` is also accepted), `channel`, then optional `message`, `role`, `mention`. |
-| `/maintenance_schedule_update` | Changes the time (UTC) of an existing maintenance schedule. Options: `id` and `time`. Only works for schedules created with `/maintenance_schedule`, not for regular reminders. |
+| `/maintenance_schedule` | Adds a daily maintenance reminder, or one for a single date. No weekly option (use `/reminder add` for weekly). Options: `time` (**UTC**, e.g. `09:00`; `09:00 UTC` is also accepted), `channel`, then optional `date` (only that day; leave it out for every day), `message`, `role`, `mention`. |
+| `/maintenance_schedule_update` | Changes the time (UTC) of an existing maintenance schedule. Options: `id` and `time`. It does not change the repeat mode or the date; a one-time schedule that was already sent or has passed cannot be updated. Only works for schedules created with `/maintenance_schedule`, not for regular reminders. |
 
 Notes:
 - Maintenance schedules are stored in the `reminders` table with the column `kind = 'maintenance'` and timezone `UTC`, so they are delivered by the same `/api/cron`. Their IDs appear in `/reminder list` (marked with 🔧) and they can be removed with `/reminder delete`.
 - When the time is changed, the "already sent today" marker is reset so the new time can still fire on the same day.
 - `vercel.json` gives `api/interactions.js` a 60-second duration limit for `/find_schedule`.
-- **After updating: run `npm install`, `npm run setup-db` (adds the `kind` column), then `npm run deploy-commands`, and redeploy.** Without `setup-db`, `/reminder list` and `/maintenance_schedule` will fail because the `kind` column does not exist yet.
+- **After updating: run `npm install`, `npm run setup-db` (adds the `kind` and `run_date` columns and makes `weekday` nullable), then `npm run deploy-commands`, and redeploy.** Without `setup-db`, `/reminder list` and `/maintenance_schedule` will fail because the `kind` column does not exist yet, creating a **daily** reminder will fail because `weekday` is still `NOT NULL`, and creating a **one-time** reminder will fail because `run_date` does not exist.
 - If `/find_schedule` returns `Access Denied`, the site's server is rejecting requests from Vercel's IPs; see the message in `lib/maintenance_checker.js`. The `DETAIL_URL_TEMPLATE` environment variable is still supported.
 
 ## Setup steps
@@ -47,7 +75,7 @@ On your computer (needs `.env`, see step 2):
 npm install
 npm run setup-db
 ```
-This creates the `reminders` table (including `role_id` and `kind`). It is safe to run again, and it also adds the `role_id` and `kind` columns to an older table.
+This creates the `reminders` table (including `role_id`, `kind`, `run_date`, and a nullable `weekday`). It is safe to run again, and it also upgrades an older table (adds `role_id`, `kind` and `run_date`, and drops `NOT NULL` from `weekday`).
 
 ### 2. Fill in the local `.env`
 Copy `.env.example` to `.env` and fill it in. Generate `CRON_SECRET` with:
@@ -96,7 +124,7 @@ If your service does not support custom headers, use `https://.../api/cron?secre
 ```bash
 npm test
 ```
-Runs 32 offline checks (no database and no Discord): signature verification, command parsing, schedule logic (including past midnight and timezones), cron authentication, anti-duplicate, retry, and the maintenance schedule commands.
+Runs 57 offline checks (no database and no Discord): signature verification, command parsing, schedule logic (including past midnight and timezones), cron authentication, anti-duplicate, retry, daily and one-time reminders, and the maintenance schedule commands.
 
 Manual test of the cron endpoint from a terminal:
 ```bash

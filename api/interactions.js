@@ -182,10 +182,12 @@ async function handleMaintenanceSchedule(interaction) {
   }
   const mention = opts.mention === true;
 
-  // Maintenance schedules never repeat weekly (that is /reminder add). With a
-  // date they fire only on that day; without one they fire every day.
-  const hasDate = opts.date !== undefined && opts.date !== null && String(opts.date).trim() !== '';
-  const recurrence = resolveRecurrence(hasDate ? undefined : 'daily', opts.date, time, 'UTC');
+  // A maintenance schedule is always a single day (no weekly/daily repeat);
+  // the weekday is worked out from the date.
+  if (!opts.date) {
+    return reply('A date is required, e.g. `date:2026-11-19`. Maintenance schedules do not repeat.');
+  }
+  const recurrence = resolveRecurrence(undefined, opts.date, time, 'UTC');
   if (recurrence.error) return reply(recurrence.error);
 
   const inserted = await addReminder({
