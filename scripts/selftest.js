@@ -65,6 +65,7 @@ const background = require('../lib/background');
 
 const { verifySignature } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce, parseDateInput } = require('../lib/schedule');
+const { buildPlan, occurrences } = require('../lib/cronplan');
 const interactions = require('../api/interactions');
 const cron = require('../api/cron');
 
@@ -263,18 +264,18 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   await t('/maintenance_schedule creates a UTC maintenance row', async () => {
     store.reminders = [];
     const out = await run(mcmd('maintenance_schedule', [
-      { name: 'time', type: 3, value: '9:00 UTC' },
+      { name: 'date', type: 3, value: '2026-11-19' }, { name: 'time', type: 3, value: '9:00 UTC' },
       { name: 'channel', type: 7, value: 'C9' }, { name: 'role', type: 8, value: 'R9' },
     ]));
-    assert.ok(out.data.content.includes('Every day 09:00 UTC'), out.data.content);
+    assert.ok(out.data.content.includes('Thursday 2026-11-19 (one-time) 09:00 UTC'), out.data.content);
     const row = store.reminders[0];
-    assert.strictEqual(row.weekday, null); assert.strictEqual(row.run_date, null);
+    assert.strictEqual(row.run_date, '2026-11-19');
     assert.strictEqual(row.kind, 'maintenance'); assert.strictEqual(row.timezone, 'UTC');
     assert.strictEqual(row.reminder_time, '09:00'); assert.ok(row.message.length > 0);
   });
   await t('/maintenance_schedule rejects invalid time', async () => {
     const out = await run(mcmd('maintenance_schedule', [
-      { name: 'time', type: 3, value: '99:00' },
+      { name: 'date', type: 3, value: '2026-11-19' }, { name: 'time', type: 3, value: '99:00' },
       { name: 'channel', type: 7, value: 'C9' },
     ]));
     assert.ok(out.data.content.startsWith('Invalid time'));
@@ -285,7 +286,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await run(mcmd('maintenance_schedule_update', [
       { name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '10:30' },
     ]));
-    assert.ok(out.data.content.includes('Every day 10:30 UTC') && out.data.content.includes('was 09:00'), out.data.content);
+    assert.ok(out.data.content.includes('Thursday 2026-11-19 (one-time) 10:30 UTC') && out.data.content.includes('was 09:00'), out.data.content);
     assert.strictEqual(store.reminders[0].reminder_time, '10:30');
     assert.strictEqual(store.reminders[0].last_sent_date, null);
   });
@@ -348,21 +349,17 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await run(mcmd('reminder', [{ name: 'list', type: 1, options: [] }]));
     assert.ok(out.data.embeds[0].description.includes('Daily 08:00'), out.data.embeds[0].description);
   });
-  await t('/maintenance_schedule without a date is daily; update keeps it daily', async () => {
-    store.reminders = [];
-    let out = await run(mcmd('maintenance_schedule', [
-      { name: 'time', type: 3, value: '09:00' },
-      { name: 'channel', type: 7, value: 'C9' },
-    ]));
-    assert.ok(out.data.content.includes('Every day 09:00 UTC'), out.data.content);
-    assert.strictEqual(store.reminders[0].weekday, null); assert.strictEqual(store.reminders[0].kind, 'maintenance');
-    out = await run(mcmd('maintenance_schedule_update', [
+  await t('a daily maintenance row from an older version can still be updated and stays daily', async () => {
+    // /maintenance_schedule no longer creates repeating rows, but old ones may exist in the database.
+    store.reminders = [{ id: '80', guild_id: 'G1', channel_id: 'C9', user_id: null, role_id: 'R9', message: 'm',
+      weekday: null, run_date: null, reminder_time: '09:00', timezone: 'UTC', kind: 'maintenance', is_active: true, last_sent_date: null }];
+    let out = await run(mcmd('maintenance_schedule_update', [
       { name: 'id', type: 4, value: Number(store.reminders[0].id) }, { name: 'time', type: 3, value: '10:15' },
     ]));
     assert.ok(out.data.content.includes('Every day 10:15 UTC') && out.data.content.includes('was 09:00'), out.data.content);
     assert.strictEqual(store.reminders[0].weekday, null);
   });
-  await t('cron sends a daily maintenance schedule on two different weekdays, once each', async () => {
+  await t('cron sends such a daily row on two different weekdays, once each', async () => {
     store.reminders[0].reminder_time = '09:00'; store.reminders[0].last_sent_date = null;
     sentMessages.length = 0;
     for (const iso of ['2026-11-17T09:00:10Z', '2026-11-17T09:01:10Z', '2026-11-20T09:00:10Z']) { // Tue, Tue again, Fri
@@ -474,9 +471,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(store.reminders[0].is_active, false); assert.strictEqual(sentMessages.length, 0);
   });
 
-  console.log('Weekday optional when a date is given');
+  console.log('Date without weekday');
   freeze('2026-11-18T04:00:00Z'); // Wednesday
-  await t('/maintenance_schedule date:2026-11-18 time:04:17 mention:True, no weekday (user example)', async () => {
+  await t('/maintenance_schedule date:2026-11-18 time:04:17 mention:True (user example)', async () => {
     store.reminders = []; sentMessages.length = 0;
     const out = await run(mcmd('maintenance_schedule', [
       { name: 'date', type: 3, value: '2026-11-18' }, { name: 'time', type: 3, value: '04:17' },
@@ -502,26 +499,105 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(out.data.content.includes('Thursday 2026-11-19 (one-time)'), out.data.content);
     assert.strictEqual(store.reminders[0].weekday, 4);
   });
-  await t('/reminder add with neither weekday nor date is refused with a clear message', async () => {
+  await t('neither weekday nor date is refused with a clear message (/reminder add)', async () => {
     store.reminders = [];
-    const out = await run(mcmd('reminder', [{ name: 'add', type: 1, options: addOpts({ time: '09:00', channel: 'C1', message: 'x' }) }]));
+    let out = await run(mcmd('reminder', [{ name: 'add', type: 1, options: addOpts({ time: '09:00', channel: 'C1', message: 'x' }) }]));
     assert.ok(out.data.content.startsWith('Choose how this repeats'), out.data.content);
     assert.strictEqual(store.reminders.length, 0);
   });
   await t('/reminder add: date + a wrong weekday is refused; date + the right weekday works', async () => {
-    let out = await remAdd({ weekday: '5', date: '2026-11-19', time: '09:00', channel: 'C1', message: 'x', timezone: 'UTC' });
+    const base = { date: '2026-11-19', time: '09:00', channel: 'C1', message: 'x', timezone: 'UTC' };
+    let out = await run(mcmd('reminder', [{ name: 'add', type: 1, options: addOpts({ ...base, weekday: '5' }) }]));
     assert.ok(out.data.content.includes('is a Thursday'), out.data.content);
-    out = await remAdd({ weekday: '4', date: '2026-11-19', time: '09:00', channel: 'C1', message: 'x', timezone: 'UTC' });
+    out = await run(mcmd('reminder', [{ name: 'add', type: 1, options: addOpts({ ...base, weekday: '4' }) }]));
     assert.ok(out.data.content.includes('created'), out.data.content);
   });
-  await t('/maintenance_schedule has no weekly mode: no weekday option, a stale weekday value is ignored', async () => {
-    const cmd = require('../lib/commands').find((c) => c.name === 'maintenance_schedule');
-    assert.ok(!cmd.options.some((o) => o.name === 'weekday'));
-    assert.ok(require('../lib/commands').find((c) => c.name === 'reminder').options[0].options.some((o) => o.name === 'weekday'));
+
+  console.log('/maintenance_schedule is one-time only');
+  await t('/maintenance_schedule without a date is refused and stores nothing', async () => {
     store.reminders = [];
-    const out = await run(mcmd('maintenance_schedule', addOpts({ weekday: '5', time: '09:00', channel: 'C9' })));
-    assert.ok(out.data.content.includes('Every day 09:00 UTC'), out.data.content);
-    assert.strictEqual(store.reminders[0].weekday, null);
+    const out = await run(mcmd('maintenance_schedule', addOpts({ time: '09:00', channel: 'C9' })));
+    assert.ok(out.data.content.startsWith('A date is required'), out.data.content);
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('/maintenance_schedule refuses a past date and a bad date', async () => {
+    let out = await run(mcmd('maintenance_schedule', addOpts({ date: '2026-11-10', time: '09:00', channel: 'C9' })));
+    assert.ok(out.data.content.includes('already passed'), out.data.content);
+    out = await run(mcmd('maintenance_schedule', addOpts({ date: 'soon', time: '09:00', channel: 'C9' })));
+    assert.ok(out.data.content.startsWith('Invalid date'), out.data.content);
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('every /maintenance_schedule row is one-time (run_date set), never repeating', async () => {
+    await run(mcmd('maintenance_schedule', addOpts({ date: '2026-11-19', time: '09:00', channel: 'C9' })));
+    assert.strictEqual(store.reminders.length, 1);
+    assert.strictEqual(store.reminders[0].run_date, '2026-11-19');
+    assert.strictEqual(store.reminders[0].kind, 'maintenance');
+  });
+
+  console.log('Cron plan (reduced schedule)');
+  const bossRows = [];
+  for (const [weekday, hours] of [[5, [10, 18]], [6, [2, 10, 18]], [7, [2, 10, 18]], [1, [2]]]) {
+    for (const h of hours) bossRows.push({ weekday, run_date: null, reminder_time: `${String(h).padStart(2, '0')}:00`, timezone: 'UTC' });
+  }
+  // Must be an explicit UTC DateTime: .set({ hour }) below would otherwise use the computer's own timezone.
+  const PLAN_NOW = DateTime.fromISO('2026-11-23T00:00:00Z', { zone: 'utc' }); // a Monday
+
+  // Replays every call of the plan over three weeks and checks that each reminder
+  // occurrence has a call inside its delivery window (the same rule cron.js uses).
+  const assertCovered = (reminders, windowMinutes) => {
+    const plan = buildPlan(reminders, PLAN_NOW, windowMinutes);
+    const calls = [];
+    for (const j of plan.jobs) for (const d of j.days) for (const h of j.hours) for (const m of j.minutes) {
+      for (const w of [-1, 0, 1]) calls.push(PLAN_NOW.plus({ days: d - 1 + 7 * w }).set({ hour: h, minute: m, second: 10 }));
+    }
+    let checked = 0;
+    for (const r of reminders) {
+      for (const occ of occurrences(r, PLAN_NOW, windowMinutes)) {
+        const hit = calls.find((c) => c >= occ && c < occ.plus({ minutes: windowMinutes }) && dueOccurrence(r, c, windowMinutes));
+        assert.ok(hit, `no call covers ${r.reminder_time} ${r.timezone} at ${occ.toISO()} (window ${windowMinutes})`);
+        checked++;
+      }
+    }
+    return { plan, checked };
+  };
+
+  await t('boss schedule (Fri 10/18, Sat+Sun 2/10/18, Mon 2 UTC) needs only 3 jobs / 18 calls a week', async () => {
+    const plan = buildPlan(bossRows, PLAN_NOW, 5);
+    assert.deepStrictEqual(plan.offsets, [0, 2]);
+    assert.deepStrictEqual(plan.jobs, [
+      { days: [1], hours: [2], minutes: [0, 2] },
+      { days: [5], hours: [10, 18], minutes: [0, 2] },
+      { days: [6, 7], hours: [2, 10, 18], minutes: [0, 2] },
+    ]);
+    assert.strictEqual(plan.exactCalls, 18);
+    assert.ok(plan.exactCalls < 10080 / 500);
+  });
+  await t('simple option: one job = Mon/Fri/Sat/Sun x 2/10/18 x :00/:02', async () => {
+    const plan = buildPlan(bossRows, PLAN_NOW, 5);
+    assert.deepStrictEqual(plan.single, { days: [1, 5, 6, 7], hours: [2, 10, 18], minutes: [0, 2] });
+    assert.strictEqual(plan.singleCalls, 24);
+  });
+  await t('every boss reminder is covered by the planned calls', async () => {
+    assert.strictEqual(assertCovered(bossRows, 5).checked, 9);
+  });
+  await t('coverage also holds for other timezones, daily, one-time and odd minutes', async () => {
+    const mixed = [
+      { weekday: 5, run_date: null, reminder_time: '07:35', timezone: 'Asia/Jakarta' },
+      { weekday: null, run_date: null, reminder_time: '12:00', timezone: 'UTC' },
+      { weekday: 4, run_date: '2026-11-26', reminder_time: '09:00', timezone: 'UTC' },
+      { weekday: 6, run_date: null, reminder_time: '20:15', timezone: 'America/New_York' },
+      ...bossRows,
+    ];
+    for (const w of [3, 5, 10]) assertCovered(mixed, w);
+  });
+  await t('a tiny catch-up window falls back to a single call per slot', async () => {
+    assert.deepStrictEqual(buildPlan(bossRows, PLAN_NOW, 2).offsets, [0]);
+    assertCovered(bossRows, 2);
+  });
+  await t('no reminders / an expired one-time reminder -> no calls needed', async () => {
+    assert.deepStrictEqual(buildPlan([], PLAN_NOW, 5).jobs, []);
+    const old = [{ weekday: 4, run_date: '2026-11-19', reminder_time: '09:00', timezone: 'UTC' }];
+    assert.deepStrictEqual(buildPlan(old, PLAN_NOW, 5).jobs, []);
   });
 
   console.log(`\nAll ${passed} checks passed.`);
