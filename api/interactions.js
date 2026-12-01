@@ -14,6 +14,8 @@ const {
 const { findSchedule, parseUtcTime } = require('../lib/maintenance');
 const { resolveRecurrence } = require('../lib/schedule');
 const { runInBackground } = require('../lib/background');
+const { canUse, DENIED_MESSAGE } = require('../lib/permissions');
+const { buildHelpEmbed } = require('../lib/help');
 
 const EPHEMERAL = 64; // MessageFlags.Ephemeral
 const DAY_NAMES = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -55,6 +57,13 @@ async function handleReminder(interaction) {
   const userId =
     (interaction.member && interaction.member.user && interaction.member.user.id) ||
     (interaction.user && interaction.user.id);
+
+  if (sub.name === 'help') {
+    return {
+      type: 4,
+      data: { flags: EPHEMERAL, embeds: [buildHelpEmbed()], allowed_mentions: { parse: [] } },
+    };
+  }
 
   if (sub.name === 'add') {
     const time = opts.time;
@@ -289,6 +298,10 @@ module.exports = async (req, res) => {
   try {
     if (interaction.type === 1) {
       payload = { type: 1 }; // PING
+    } else if (interaction.type === 2 && !canUse(interaction)) {
+      // Only the Admin / "Vice" role may run commands, except
+      // /reminder help and /reminder list (see lib/permissions.js).
+      payload = reply(DENIED_MESSAGE);
     } else if (
       interaction.type === 2 &&
       interaction.data &&

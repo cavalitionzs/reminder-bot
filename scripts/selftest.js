@@ -85,8 +85,10 @@ function signed(body, { tamper = false } = {}) {
   req.headers = { 'x-signature-ed25519': sig, 'x-signature-timestamp': ts };
   return req;
 }
-const cmd = (name, options) => ({
-  type: 2, guild_id: 'G1', member: { user: { id: 'U1' } },
+const ADMIN_ID = '396725978761789451';
+const VICE_ROLE = '1568599993021890591';
+const cmd = (name, options, member = { user: { id: ADMIN_ID }, roles: [] }) => ({
+  type: 2, guild_id: 'G1', member,
   data: { name: 'reminder', options: [{ name, type: 1, options }] },
 });
 
@@ -153,6 +155,74 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = JSON.parse(res.body);
     assert.strictEqual(out.data.embeds[0].title, 'Reminders');
     assert.ok(out.data.embeds[0].description.includes('Mon 02:00'));
+  });
+
+  console.log('Permissions and /reminder help');
+  const stranger = { user: { id: 'U-RANDOM' }, roles: ['some-other-role'] };
+  const vice = { user: { id: 'U-VICE' }, roles: ['x', VICE_ROLE] };
+  const call = async (body) => { const res = mockRes(); await interactions(signed(body), res); return JSON.parse(res.body); };
+  const permAddOpts = [
+    { name: 'weekday', type: 3, value: '1' }, { name: 'time', type: 3, value: '03:00' },
+    { name: 'channel', type: 7, value: 'C1' }, { name: 'message', type: 3, value: 'perm test' },
+  ];
+  await t('/reminder help works for everyone and lists every command', async () => {
+    const out = await call(cmd('help', [], stranger));
+    const e = out.data.embeds[0];
+    const text = JSON.stringify(e);
+    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update']) {
+      assert.ok(text.includes(c), c);
+    }
+    assert.ok(e.fields.every((f) => f.value.length <= 1024 && f.name.length <= 256));
+    assert.ok(text.length < 6000);
+  });
+  await t('/reminder list works for a normal member', async () => {
+    const out = await call(cmd('list', [], stranger));
+    assert.ok(out.data.embeds || out.data.content.includes('No active'));
+  });
+  await t('normal member cannot /reminder add, delete or timezone', async () => {
+    const before = store.reminders.length;
+    let out = await call(cmd('add', permAddOpts, stranger));
+    assert.ok(out.data.content.includes('permission'), out.data.content);
+    assert.strictEqual(store.reminders.length, before);
+    out = await call(cmd('delete', [{ name: 'id', type: 4, value: 1 }], stranger));
+    assert.ok(out.data.content.includes('permission'));
+    assert.strictEqual(store.reminders.length, before);
+    out = await call(cmd('timezone', [], stranger));
+    assert.ok(out.data.content.includes('permission'));
+  });
+  await t('normal member cannot use the maintenance commands', async () => {
+    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update']) {
+      const out = await call({ ...mcmd(name, []), member: stranger });
+      assert.strictEqual(out.type, 4, name);
+      assert.ok(out.data.content.includes('permission'), name);
+    }
+  });
+  await t('member without roles field / DM user is denied', async () => {
+    let out = await call(cmd('add', permAddOpts, { user: { id: 'U-RANDOM' } }));
+    assert.ok(out.data.content.includes('permission'));
+    const dm = { type: 2, user: { id: 'U-RANDOM' }, data: { name: 'reminder', options: [{ name: 'add', type: 1, options: permAddOpts }] } };
+    out = await call(dm);
+    assert.ok(out.data.content.includes('permission'));
+  });
+  await t('Vice role can add and delete', async () => {
+    const out = await call(cmd('add', permAddOpts, vice));
+    assert.ok(out.data.content.includes('created'), out.data.content);
+    const id = Number(out.data.content.match(/#(\d+)/)[1]);
+    const del = await call(cmd('delete', [{ name: 'id', type: 4, value: id }], vice));
+    assert.ok(del.data.content.includes('deleted'));
+  });
+  await t('Admin user id is allowed even without the Vice role', async () => {
+    const out = await call(cmd('timezone', [], { user: { id: ADMIN_ID }, roles: [] }));
+    assert.ok(out.data.content.includes('Default timezone'));
+  });
+  await t('Vice role can use /find_schedule (deferred)', async () => {
+    lookup = async () => ({ found: false });
+    const out = await call({ ...mcmd('find_schedule', []), member: vice });
+    assert.strictEqual(out.type, 5); await background.idle();
+  });
+  await t('a similar-but-wrong user id or role id is denied', async () => {
+    let out = await call(cmd('add', permAddOpts, { user: { id: '396725978761789452' }, roles: ['1568599993021890590'] }));
+    assert.ok(out.data.content.includes('permission'));
   });
 
   console.log('Schedule logic');
@@ -222,7 +292,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   console.log('Maintenance schedule feature');
   sentMessages.length = 0;
   const mcmd = (name, options, extra = {}) => ({
-    type: 2, guild_id: 'G1', application_id: 'APP1', token: 'TOK1', member: { user: { id: 'U1' } },
+    type: 2, guild_id: 'G1', application_id: 'APP1', token: 'TOK1', member: { user: { id: ADMIN_ID }, roles: [] },
     data: { name, options }, ...extra,
   });
   const run = async (body) => { const res = mockRes(); await interactions(signed(body), res); return JSON.parse(res.body); };
