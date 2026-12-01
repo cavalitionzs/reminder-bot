@@ -85,8 +85,8 @@ function signed(body, { tamper = false } = {}) {
   req.headers = { 'x-signature-ed25519': sig, 'x-signature-timestamp': ts };
   return req;
 }
-const ADMIN_ID = '396725978761789451';
-const VICE_ROLE = '1568599993021890591';
+const ADMIN_ID = process.env.ADMIN_USER_ID;
+const VICE_ROLE = process.env.VICE_ROLE_ID;
 const cmd = (name, options, member = { user: { id: ADMIN_ID }, roles: [] }) => ({
   type: 2, guild_id: 'G1', member,
   data: { name: 'reminder', options: [{ name, type: 1, options }] },

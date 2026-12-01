@@ -75,13 +75,13 @@ Notes:
 | ------------------------------------------------------------------------- | --------------------------- |
 | `/reminder help`                                                          | Everyone                    |
 | `/reminder list`                                                          | Everyone                    |
-| `/reminder add`, `/reminder delete`, `/reminder timezone`                 | Admin or **Vice** role only |
-| `/find_schedule`, `/maintenance_schedule`, `/maintenance_schedule_update` | Admin or **Vice** role only |
+| `/reminder add`, `/reminder delete`, `/reminder timezone`                 | **Vice** role only |
+| `/find_schedule`, `/maintenance_schedule`, `/maintenance_schedule_update` | **Vice** role only |
 
-- **Admin** = user ID `396725978761789451`. **Vice** = role ID `1568599993021890591` (defined in `lib/permissions.js`).
+- **Vice** = role ID `1568599993021890591` (defined in `lib/permissions.js`).
 - Anyone else who runs a restricted command gets a private "no permission" reply and nothing is changed.
 - The check runs before any command logic, using the `member.roles` that Discord sends in the signed interaction payload, so it cannot be spoofed.
-- To change the Admin or Vice role without editing code, set the optional environment variables `ADMIN_USER_ID` and `VICE_ROLE_ID` on Vercel.
+- To change the Vice role without editing code, set the optional environment variables `VICE_ROLE_ID` on Vercel.
 - `/reminder help` explains every command and its options; its text is in `lib/help.js`.
 - After updating, run `npm run deploy-commands` once so `/reminder help` appears in Discord, then redeploy.
 
@@ -260,13 +260,13 @@ Notes:
 | ------------------------------------------------------------------------- | --------------------------- |
 | `/reminder help`                                                          | Everyone                    |
 | `/reminder list`                                                          | Everyone                    |
-| `/reminder add`, `/reminder delete`, `/reminder timezone`                 | Admin or **Vice** role only |
-| `/find_schedule`, `/maintenance_schedule`, `/maintenance_schedule_update` | Admin or **Vice** role only |
+| `/reminder add`, `/reminder delete`, `/reminder timezone`                 | **Vice** role only |
+| `/find_schedule`, `/maintenance_schedule`, `/maintenance_schedule_update` | **Vice** role only |
 
-- **Admin** = user ID `396725978761789451`. **Vice** = role ID `1568599993021890591` (defined in `lib/permissions.js`).
+- **Vice** = role ID `1568599993021890591` (defined in `lib/permissions.js`).
 - Anyone else who runs a restricted command gets a private "no permission" reply and nothing is changed.
 - The check runs before any command logic, using the `member.roles` that Discord sends in the signed interaction payload, so it cannot be spoofed.
-- To change the Admin or Vice role without editing code, set the optional environment variables `ADMIN_USER_ID` and `VICE_ROLE_ID` on Vercel.
+- To change the Vice role without editing code, set the optional environment variables `VICE_ROLE_ID` on Vercel.
 - `/reminder help` explains every command and its options; its text is in `lib/help.js`.
 - After updating, run `npm run deploy-commands` once so `/reminder help` appears in Discord, then redeploy.
 
