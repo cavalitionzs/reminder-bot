@@ -10,6 +10,7 @@ const {
   deleteReminder,
   getReminder,
   updateMaintenanceTime,
+  findMaintenanceReminder,
 } = require('../lib/db');
 const { findSchedule, parseUtcTime } = require('../lib/maintenance');
 const { resolveRecurrence } = require('../lib/schedule');
@@ -105,7 +106,7 @@ async function handleReminder(interaction) {
     const lines = rows.map(
       (r) =>
         `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
-        `${r.role_id ? ` · role <@&${r.role_id}>` : ''}` +
+        `${r.role_id === '@everyone' ? ' · @everyone' : r.role_id ? ` · role <@&${r.role_id}>` : ''}` +
         `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
     );
 
@@ -147,21 +148,96 @@ async function handleReminder(interaction) {
 // /find_schedule: reading the notice site can take longer than Discord's 3s
 // limit, so answer with a "thinking..." placeholder (type 5) and replace it
 // with the result once the lookup finishes.
+const MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID = '1567911844172136478';
+
+function buildMaintenanceAnnouncement(item) {
+  const lines = String(item.article_text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const sections = [];
+  let current = null;
+
+  for (const line of lines) {
+    if (/^✦\s*/.test(line)) {
+      if (current) sections.push(current);
+      current = { heading: line, lines: [] };
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  if (current) sections.push(current);
+
+  const wanted = sections.filter((section) =>
+    /maintenance\s+(schedule|compensation)/i.test(section.heading),
+  );
+  const body = wanted.length
+    ? wanted.map((section) => [section.heading, ...section.lines].join('\n')).join('\n\n')
+    : `✦ Maintenance Schedule\n${item.date} ${item.start_utc.slice(11, 16)} - ${item.end_utc.slice(11, 16)} UTC`;
+
+  return `**${item.title}**\n\n${body}`.slice(0, 1500);
+}
+
+// /find_schedule reads the notice and registers a one-time announcement at
+// the maintenance START time (UTC), instead of merely displaying the end hour.
 function handleFindSchedule(interaction) {
   runInBackground(
     (async () => {
       let content;
       try {
+        if (!interaction.guild_id) throw new Error('This command can only be used in a server.');
+
         const result = await findSchedule();
         if (!result.found) {
           content = 'No article with a parsable "Maintenance Schedule" was found.';
         } else {
           const { item } = result;
-          content = `**${result.hour}**\n└ ${item.title} (${item.status})`;
+          const date = item.start_utc.slice(0, 10);
+          const time = item.start_utc.slice(11, 16);
+          const start = DateTime.fromISO(item.start_utc, { zone: 'UTC' });
+
+          if (start <= DateTime.utc()) {
+            content =
+              `Found **${item.title}**, but its maintenance start time (${date} ${time} UTC) ` +
+              'has already passed. No announcement reminder was created.';
+          } else {
+            const existing = await findMaintenanceReminder(
+              interaction.guild_id,
+              MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID,
+              date,
+              time,
+            );
+
+            if (existing.length) {
+              content =
+                `Found **${item.title}**. A reminder for **${date} ${time} UTC** ` +
+                `already exists (#${existing[0].id}); no duplicate was created.`;
+            } else {
+              const recurrence = resolveRecurrence(undefined, date, time, 'UTC');
+              if (recurrence.error) throw new Error(recurrence.error);
+
+              const inserted = await addReminder({
+                guild_id: interaction.guild_id,
+                channel_id: MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID,
+                user_id: null,
+                role_id: '@everyone',
+                message: buildMaintenanceAnnouncement(item),
+                weekday: recurrence.weekday,
+                run_date: recurrence.run_date,
+                time,
+                timezone: 'UTC',
+                kind: 'maintenance',
+              });
+
+              content =
+                `Maintenance notice found and one-time announcement reminder **#${inserted[0].id}** created.\n` +
+                `**Schedule:** ${date} ${time} - ${item.end_utc.slice(11, 16)} UTC\n` +
+                `**Channel:** <#${MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID}>\n` +
+                '**Mention:** @everyone\n' +
+                `**Article:** ${item.title}`;
+            }
+          }
         }
       } catch (error) {
         console.error('find_schedule failed:', error);
-        content = `Could not fetch the maintenance schedule: ${error.message}`.slice(0, 1900);
+        content = `Could not fetch or schedule the maintenance announcement: ${error.message}`.slice(0, 1900);
       }
       try {
         await editOriginalResponse(interaction.application_id, interaction.token, {

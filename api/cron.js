@@ -84,15 +84,17 @@ module.exports = async (req, res) => {
         const ts = Math.floor(due.scheduled.toSeconds());
         const base = `${reminder.message}\n🕒 <t:${ts}:F> (<t:${ts}:R>)`;
         const mentions = [];
-        if (reminder.role_id) mentions.push(`<@&${reminder.role_id}>`);
+        const mentionEveryone = reminder.role_id === '@everyone';
+        if (reminder.role_id && !mentionEveryone) mentions.push(`<@&${reminder.role_id}>`);
+        if (mentionEveryone) mentions.push('@everyone');
         if (reminder.user_id) mentions.push(`<@${reminder.user_id}>`);
         const content = mentions.length ? `${mentions.join(' ')} ${base}` : base;
 
         await sendChannelMessage(reminder.channel_id, {
           content,
           allowed_mentions: {
-            parse: [],
-            roles: reminder.role_id ? [reminder.role_id] : [],
+            parse: mentionEveryone ? ['everyone'] : [],
+            roles: reminder.role_id && !mentionEveryone ? [reminder.role_id] : [],
             users: reminder.user_id ? [reminder.user_id] : [],
           },
         });

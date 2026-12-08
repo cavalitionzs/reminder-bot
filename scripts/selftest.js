@@ -25,6 +25,10 @@ require.cache[dbPath] = {
       return [{ id: row.id }];
     },
     listReminders: async (g) => store.reminders.filter((r) => r.guild_id === g && r.is_active !== false),
+    findMaintenanceReminder: async (g, c, d, t) => store.reminders
+      .filter((r) => r.guild_id === g && r.channel_id === c && r.run_date === d &&
+        r.reminder_time === t && r.kind === 'maintenance')
+      .map((r) => ({ id: r.id, is_active: r.is_active })),
     deleteReminder: async (id, g) => {
       const n = store.reminders.length;
       store.reminders = store.reminders.filter((r) => !(r.id === String(id) && r.guild_id === g));
@@ -311,14 +315,41 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(realMaint.parseUtcTime('24:00'), null);
     assert.strictEqual(realMaint.parseUtcTime('abc'), null);
   });
-  await t('/find_schedule defers (type 5) then edits the reply with "09:00 UTC"', async () => {
-    lookup = async () => ({ found: true, hour: '09:00 UTC', item: { title: 'Maintenance Notice (Version 1.2)', status: 'upcoming' } });
+  await t('/find_schedule creates a one-time @everyone announcement at maintenance start', async () => {
+    store.reminders = [];
+    lookup = async () => ({
+      found: true,
+      hour: '09:00 UTC',
+      item: {
+        title: 'Maintenance Notice (Version 1.2)',
+        status: 'upcoming',
+        start_utc: '2026-11-19T01:00:00.000Z',
+        end_utc: '2026-11-19T09:00:00.000Z',
+        article_text: '✦ Maintenance Schedule\\n- November 19 (Thu) 01:00 - 09:00 (UTC) (8 hours)\\n✦ Maintenance Compensation\\n- 300 Diamonds',
+      },
+    });
     const out = await run(mcmd('find_schedule', []));
     assert.strictEqual(out.type, 5);
     await background.idle();
     const m = sentMessages[sentMessages.length - 1];
     assert.ok(m.url.endsWith('/webhooks/APP1/TOK1/messages/@original'), m.url);
-    assert.ok(m.body.content.startsWith('**09:00 UTC**'), m.body.content);
+    assert.ok(m.body.content.includes('one-time announcement reminder'), m.body.content);
+    assert.strictEqual(store.reminders[0].run_date, '2026-11-19');
+    assert.strictEqual(store.reminders[0].reminder_time, '01:00');
+    assert.strictEqual(store.reminders[0].timezone, 'UTC');
+    assert.strictEqual(store.reminders[0].channel_id, '1567911844172136478');
+    assert.strictEqual(store.reminders[0].role_id, '@everyone');
+    assert.ok(store.reminders[0].message.includes('Maintenance Compensation'));
+  });
+  await t('cron sends the automatic announcement with a real @everyone mention once', async () => {
+    sentMessages.length = 0;
+    freeze('2026-11-19T01:00:10Z');
+    const res = mockRes();
+    await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    assert.strictEqual(JSON.parse(res.body).sent.length, 1);
+    assert.ok(sentMessages[0].body.content.startsWith('@everyone **Maintenance Notice'), sentMessages[0].body.content);
+    assert.deepStrictEqual(sentMessages[0].body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
+    assert.strictEqual(store.reminders[0].is_active, false);
   });
   await t('/find_schedule reports when nothing is found', async () => {
     lookup = async () => ({ found: false });
