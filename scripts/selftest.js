@@ -347,6 +347,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const parsed = checker.parseSchedule(text, new Date('2026-11-17T05:00:00Z'));
     return {
       title: '[Maintenance] Version 1.2 Update Notice', status, content_text: text,
+      url: 'https://7origin.netmarble.com/en/news/2/393',
       start_utc: parsed.start.toISOString(), end_utc: parsed.end.toISOString(),
     };
   };
@@ -410,6 +411,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(info.run_date, '2026-11-18'); assert.strictEqual(info.reminder_time, '04:01'); assert.strictEqual(info.weekday, 3);
     assert.ok(info.message.startsWith('📢 **[Maintenance] Version 1.2 Update Notice**'), info.message);
     assert.ok(info.message.includes('✦ Maintenance Details'));
+    assert.ok(info.message.endsWith('🔗 Full details: <https://7origin.netmarble.com/en/news/2/393>'), info.message);
+    assert.ok(!fin.message.includes('Full details'));
     const m = lastEdit();
     assert.ok(m.url.endsWith('/webhooks/APP1/TOK1/messages/@original'), m.url);
     assert.ok(m.body.content.includes(`**#${fin.id}**`) && m.body.content.includes(`**#${info.id}**`), m.body.content);
@@ -466,6 +469,15 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
     assert.deepStrictEqual(body.deleted, [finId]);
     assert.strictEqual(store.reminders.length, 0); // both schedules are gone
+  });
+  await t('info message keeps the detail link even when the notice is cut short; link built from article_id if no url', async () => {
+    const long = makeItem(article + '<p>' + 'x'.repeat(5000) + '</p>');
+    const msg = realMaint.buildInfoAnnouncement(long);
+    assert.ok(msg.length <= realMaint.MAX_ANNOUNCEMENT_LENGTH, msg.length);
+    assert.ok(msg.includes('…') && msg.endsWith('<https://7origin.netmarble.com/en/news/2/393>'));
+    const noUrl = { ...makeItem(), url: undefined, article_id: 393 };
+    assert.ok(realMaint.buildInfoAnnouncement(noUrl).endsWith('<https://7origin.netmarble.com/en/news/2/393>'));
+    assert.ok(!realMaint.buildInfoAnnouncement({ ...makeItem(), url: undefined }).includes('Full details'));
   });
   await t('buildFinishAnnouncement without a compensation section is just header + window', async () => {
     const item = { ...makeItem('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 01:00 - 09:00 (UTC)</p>') };
