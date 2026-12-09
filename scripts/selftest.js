@@ -383,40 +383,51 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
 
   store.reminders = []; sentMessages.length = 0;
   freeze('2026-11-18T04:00:00Z'); // Wednesday, the day before the maintenance
-  await t('/find_schedule creates a one-time @everyone reminder in the announcement channel', async () => {
+  const byKind = (k) => store.reminders.filter((r) => r.kind === k);
+  const runCron = async () => { const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res); return JSON.parse(res.body); };
+  await t('/find_schedule creates TWO reminders: new-schedule info (now) + maintenance finished (end time)', async () => {
     lookup = async () => ({ found: true, hour: '09:00 UTC', item: makeItem() });
     const out = await findRun();
     assert.strictEqual(out.type, 5);
-    assert.strictEqual(store.reminders.length, 1);
-    const r = store.reminders[0];
-    assert.strictEqual(r.guild_id, 'G1');
-    assert.strictEqual(r.channel_id, ANN_CHANNEL);
-    assert.strictEqual(r.role_id, 'G1'); // @everyone role id == guild id
-    assert.strictEqual(r.user_id, null);
-    assert.strictEqual(r.run_date, '2026-11-19');
-    assert.strictEqual(r.reminder_time, '09:00');
-    assert.strictEqual(r.timezone, 'UTC');
-    assert.strictEqual(r.kind, 'maintenance');
-    assert.strictEqual(r.weekday, 4);
-    assert.ok(r.message.includes('✦ Maintenance Compensation'));
+    assert.strictEqual(store.reminders.length, 2);
+    const fin = byKind('maintenance')[0];
+    const info = byKind('maintenance_info')[0];
+    assert.ok(fin && info);
+    for (const r of [fin, info]) {
+      assert.strictEqual(r.guild_id, 'G1');
+      assert.strictEqual(r.channel_id, ANN_CHANNEL);
+      assert.strictEqual(r.role_id, 'G1'); // @everyone role id == guild id
+      assert.strictEqual(r.user_id, null);
+      assert.strictEqual(r.timezone, 'UTC');
+    }
+    // reminder 2: at the end of the maintenance
+    assert.strictEqual(fin.run_date, '2026-11-19'); assert.strictEqual(fin.reminder_time, '09:00'); assert.strictEqual(fin.weekday, 4);
+    assert.ok(fin.message.startsWith('✅ **Maintenance complete** — [Maintenance] Version 1.2 Update Notice'), fin.message);
+    assert.ok(fin.message.includes('2026-11-19 01:00 - 09:00 UTC'));
+    assert.ok(fin.message.includes('✦ Maintenance Compensation\n- 300 Diamonds'));
+    assert.ok(!fin.message.includes('Maintenance Details'));
+    // reminder 1: next minute after "now" (frozen 2026-11-18 04:00:00 -> 04:01)
+    assert.strictEqual(info.run_date, '2026-11-18'); assert.strictEqual(info.reminder_time, '04:01'); assert.strictEqual(info.weekday, 3);
+    assert.ok(info.message.startsWith('📢 **[Maintenance] Version 1.2 Update Notice**'), info.message);
+    assert.ok(info.message.includes('✦ Maintenance Details'));
     const m = lastEdit();
     assert.ok(m.url.endsWith('/webhooks/APP1/TOK1/messages/@original'), m.url);
-    assert.ok(m.body.content.includes(`**#${r.id}**`), m.body.content);
+    assert.ok(m.body.content.includes(`**#${fin.id}**`) && m.body.content.includes(`**#${info.id}**`), m.body.content);
     assert.ok(m.body.content.includes(`<#${ANN_CHANNEL}>`));
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: [] });
   });
-  await t('/find_schedule run again does not create a duplicate', async () => {
-    await findRun();
-    assert.strictEqual(store.reminders.length, 1);
-    assert.ok(lastEdit().body.content.includes('Already scheduled'), lastEdit().body.content);
-  });
-  await t('/find_schedule warns when the same day already has another time', async () => {
-    store.reminders[0].reminder_time = '08:00'; // e.g. the notice was revised afterwards
+  await t('/find_schedule run again does not create duplicates (neither of the two)', async () => {
     await findRun();
     assert.strictEqual(store.reminders.length, 2);
+    assert.ok(lastEdit().body.content.includes('Already scheduled'), lastEdit().body.content);
+  });
+  await t('/find_schedule warns when the same day already has another time (revised notice) and adds both again', async () => {
+    byKind('maintenance')[0].reminder_time = '08:00';
+    await findRun();
+    assert.strictEqual(store.reminders.length, 4);
     assert.ok(lastEdit().body.content.includes('already has a maintenance reminder'), lastEdit().body.content);
   });
-  await t('/find_schedule refuses a maintenance that is already over', async () => {
+  await t('/find_schedule refuses a maintenance that is already over (nothing created)', async () => {
     store.reminders = [];
     freeze('2026-11-19T12:00:00Z');
     await findRun();
@@ -424,21 +435,49 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(lastEdit().body.content.includes('Nothing was scheduled'), lastEdit().body.content);
     freeze('2026-11-18T04:00:00Z');
   });
-  await t('cron sends the announcement with a real @everyone ping at the end time', async () => {
+  await t('cron: the info goes out within a minute with a real @everyone ping, then only IT is deleted', async () => {
     store.reminders = [];
     await findRun();
     sentMessages.length = 0;
-    const annId = store.reminders[0].id;
-    freeze('2026-11-19T09:00:10Z');
-    const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
-    assert.strictEqual(JSON.parse(res.body).sent.length, 1);
+    const infoId = byKind('maintenance_info')[0].id;
+    freeze('2026-11-18T04:01:10Z');
+    const body = await runCron();
+    assert.deepStrictEqual(body.sent, [infoId]);
     const m = sentMessages[0];
     assert.ok(m.url.endsWith(`/channels/${ANN_CHANNEL}/messages`), m.url);
-    assert.ok(m.body.content.startsWith('@everyone **[Maintenance] Version 1.2 Update Notice**'), m.body.content);
+    assert.ok(m.body.content.startsWith('@everyone 📢 **[Maintenance] Version 1.2 Update Notice**'), m.body.content);
     assert.ok(m.body.content.length <= 2000);
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
-    assert.deepStrictEqual(JSON.parse(res.body).deleted, [annId]);
-    assert.strictEqual(store.reminders.length, 0); // sent -> deleted from the database
+    assert.deepStrictEqual(body.deleted, [infoId]);
+    assert.strictEqual(store.reminders.length, 1);
+    assert.strictEqual(store.reminders[0].kind, 'maintenance'); // the finish reminder waits for its time
+  });
+  await t('cron: at the end time the "maintenance complete" message goes out, then it is deleted too', async () => {
+    sentMessages.length = 0;
+    const finId = store.reminders[0].id;
+    freeze('2026-11-19T08:59:00Z');
+    assert.deepStrictEqual((await runCron()).sent, []); // not yet
+    freeze('2026-11-19T09:00:10Z');
+    const body = await runCron();
+    assert.deepStrictEqual(body.sent, [finId]);
+    const m = sentMessages[0];
+    assert.ok(m.body.content.startsWith('@everyone ✅ **Maintenance complete** — [Maintenance] Version 1.2 Update Notice'), m.body.content);
+    assert.ok(m.body.content.includes('has ended'));
+    assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
+    assert.deepStrictEqual(body.deleted, [finId]);
+    assert.strictEqual(store.reminders.length, 0); // both schedules are gone
+  });
+  await t('buildFinishAnnouncement without a compensation section is just header + window', async () => {
+    const item = { ...makeItem('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 01:00 - 09:00 (UTC)</p>') };
+    const msg = realMaint.buildFinishAnnouncement(item);
+    assert.ok(msg.startsWith('✅ **Maintenance complete**') && msg.includes('01:00 - 09:00 UTC') && !msg.includes('Compensation'), msg);
+    assert.deepStrictEqual(realMaint.momentNextMinute(Date.UTC(2026, 10, 18, 23, 59, 30)), { date: '2026-11-19', time: '00:00' });
+  });
+  await t('/maintenance_schedule_update on the info announcement is refused with an explanation', async () => {
+    store.reminders = [{ id: '95', guild_id: 'G1', channel_id: ANN_CHANNEL, role_id: 'G1', message: 'x', weekday: 3, run_date: '2026-11-18',
+      reminder_time: '04:01', timezone: 'UTC', kind: 'maintenance_info', is_active: true, last_sent_date: null }];
+    const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 95 }, { name: 'time', type: 3, value: '05:00' }]));
+    assert.ok(out.data.content.includes('new schedule'), out.data.content);
   });
   const maintRow = (id, extra = {}) => ({ id, guild_id: 'G1', channel_id: ANN_CHANNEL, role_id: 'G1', message: 'm', weekday: 4,
     run_date: '2026-11-19', reminder_time: '09:00', timezone: 'UTC', kind: 'maintenance', is_active: true, last_sent_date: null, ...extra });

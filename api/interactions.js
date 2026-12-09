@@ -17,7 +17,9 @@ const {
   getAnnouncementChannelId,
   momentFromItem,
   describeWindow,
-  buildAnnouncement,
+  buildInfoAnnouncement,
+  buildFinishAnnouncement,
+  momentNextMinute,
 } = require('../lib/maintenance');
 const { resolveRecurrence } = require('../lib/schedule');
 const { runInBackground } = require('../lib/background');
@@ -111,7 +113,7 @@ async function handleReminder(interaction) {
 
     const lines = rows.map(
       (r) =>
-        `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
+        `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
         `${r.role_id ? ` · role <@&${r.role_id}>` : ''}` +
         `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
     );
@@ -194,13 +196,15 @@ async function createMaintenanceReminder(interaction) {
     );
   }
 
-  const message = buildAnnouncement(item);
-  const inserted = await addReminder({
+  // Reminder 2 (the important one): "maintenance is over", sent when the
+  // maintenance window ends. kind 'maintenance' => /maintenance_schedule_update works on it.
+  const finishMessage = buildFinishAnnouncement(item);
+  const finish = await addReminder({
     guild_id: guildId,
     channel_id: channelId,
     user_id: null,
     role_id: guildId, // the @everyone role has the same id as the server
-    message,
+    message: finishMessage,
     weekday: recurrence.weekday,
     run_date: recurrence.run_date,
     time,
@@ -208,17 +212,46 @@ async function createMaintenanceReminder(interaction) {
     kind: 'maintenance',
   });
 
-  const preview = message.slice(0, 350).replace(/\n/g, '\n> ');
+  // Reminder 1: "a new maintenance schedule was announced", sent right away
+  // (the cron job picks it up within a minute). Created only together with a
+  // new reminder 2, so running /find_schedule again never repeats the news.
+  const infoMessage = buildInfoAnnouncement(item);
+  let infoNote;
+  try {
+    const now = momentNextMinute();
+    const infoRec = resolveRecurrence(undefined, now.date, now.time, 'UTC');
+    if (infoRec.error) throw new Error(infoRec.error);
+    const info = await addReminder({
+      guild_id: guildId,
+      channel_id: channelId,
+      user_id: null,
+      role_id: guildId,
+      message: infoMessage,
+      weekday: infoRec.weekday,
+      run_date: infoRec.run_date,
+      time: now.time,
+      timezone: 'UTC',
+      kind: 'maintenance_info',
+    });
+    infoNote = `📢 Reminder 1 (new schedule info) **#${info[0].id}**: sent within about a minute (${now.date} ${now.time} UTC).`;
+  } catch (error) {
+    console.error('Could not create the info reminder:', error);
+    infoNote = `⚠️ Reminder 1 (new schedule info) could not be created: ${error.message}`;
+  }
+
+  const preview = infoMessage.slice(0, 300).replace(/\n/g, '\n> ');
   const others = sameDay.map((r) => `**#${r.id}** (${String(r.reminder_time).slice(0, 5)} UTC)`);
   return (
-    `✅ Maintenance reminder **#${inserted[0].id}** created: **${dayLabel(recurrence)} ${time} UTC** ` +
-    `in <#${channelId}>, mentioning @everyone.\n` +
+    `✅ Maintenance found and scheduled in <#${channelId}> (mentioning @everyone):\n` +
+    `${infoNote}\n` +
+    `✅ Reminder 2 (maintenance finished) **#${finish[0].id}**: **${dayLabel(recurrence)} ${time} UTC**.\n` +
     `└ ${source}\n` +
     (others.length
       ? `⚠️ This channel already has a maintenance reminder on the same day: ${others.join(', ')}. ` +
         'Delete the outdated one with `/reminder delete`.\n'
       : '') +
-    `Preview:\n> ${preview}${message.length > 350 ? '…' : ''}`
+    'Both are deleted automatically after they are sent.\n' +
+    `Preview of reminder 1:\n> ${preview}${infoMessage.length > 300 ? '…' : ''}`
   );
 }
 
@@ -305,6 +338,9 @@ async function handleMaintenanceScheduleUpdate(interaction) {
   const existing = rows[0];
   if (!existing) {
     return reply(`Maintenance schedule **#${id}** was not found in this server.`);
+  }
+  if (existing.kind === 'maintenance_info') {
+    return reply(`**#${id}** is the "new schedule" announcement, which is sent within a minute. Only the "maintenance finished" schedule can be updated.`);
   }
   if (existing.kind !== 'maintenance') {
     return reply(

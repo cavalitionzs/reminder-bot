@@ -22,7 +22,7 @@ function safeEqual(a, b) {
 // only switched off. Falls back to switching off if the delete fails.
 // Returns true when the row was deleted.
 async function finishOneTime(reminder) {
-  if (reminder.kind === 'maintenance') {
+  if (String(reminder.kind || '').startsWith('maintenance')) {
     try {
       await removeReminder(reminder.id);
       return true;
