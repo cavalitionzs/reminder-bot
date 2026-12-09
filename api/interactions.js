@@ -166,7 +166,10 @@ async function createMaintenanceReminder(interaction) {
   }
   const { item } = result;
   const { date, time } = momentFromItem(item);
-  const source = `${item.title} (${item.status}) · maintenance ${describeWindow(item)}`;
+  const stale = item.newer_unparsed && item.newer_unparsed.length
+    ? `\n⚠️ A newer notice could not be read (its schedule format was not recognised): ${item.newer_unparsed.join(', ')}`
+    : '';
+  const source = `${item.title} (${item.status}) · maintenance ${describeWindow(item)}${stale}`;
 
   // One-time reminder, in UTC, on the date/time taken from the notice.
   const recurrence = resolveRecurrence(undefined, date, time, 'UTC');

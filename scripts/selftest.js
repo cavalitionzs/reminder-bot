@@ -307,6 +307,24 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(parsed.end.toISOString(), '2026-11-19T09:00:00.000Z');
     assert.strictEqual(realMaint.formatUtcHour(parsed.end.toISOString()), '09:00 UTC');
   });
+  await t('checker reads a schedule WITHOUT a zone label as UTC (Version 2.5 notice)', async () => {
+    const checker = require('../lib/maintenance_checker');
+    const text = checker.htmlToText('<p><b>✦ Maintenance Schedule</b></p><p>- December 9 (Wed) 01:00 - 10:00 (9 hours)</p><p style="color:red">* The schedule may change depending on circumstances.</p><p>✦ Maintenance Compensation</p><p>- Star Fragment x300</p>');
+    const parsed = checker.parseSchedule(text, new Date('2026-12-08T10:00:00Z'));
+    assert.ok(parsed, 'should parse');
+    assert.strictEqual(parsed.start.toISOString(), '2026-12-09T01:00:00.000Z');
+    assert.strictEqual(parsed.end.toISOString(), '2026-12-09T10:00:00.000Z');
+    assert.strictEqual(parsed.durationInText, 9);
+  });
+  await t('checker still reads the (UTC) forms, and refuses another explicit zone', async () => {
+    const checker = require('../lib/maintenance_checker');
+    const ref = new Date('2026-11-18T05:00:00Z');
+    const a = checker.parseSchedule(checker.htmlToText('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 01:00 - 09:30 (UTC)</p>'), ref);
+    assert.strictEqual(a.end.toISOString(), '2026-11-19T09:30:00.000Z');
+    const b = checker.parseSchedule(checker.htmlToText('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 23:00 - November 20 (Fri) 05:00 (UTC) (6 hours)</p>'), ref);
+    assert.strictEqual(b.end.toISOString(), '2026-11-20T05:00:00.000Z');
+    assert.strictEqual(checker.parseSchedule(checker.htmlToText('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 10:00 - 18:00 (KST)</p>'), ref), null);
+  });
   await t('parseUtcTime accepts 9:00, "09:00 UTC", ISO; rejects junk', async () => {
     assert.strictEqual(realMaint.parseUtcTime('9:00'), '09:00');
     assert.strictEqual(realMaint.parseUtcTime('09:00 UTC'), '09:00');
@@ -427,6 +445,15 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.ok(sentMessages[0].body.content.startsWith('@everyone hi'), sentMessages[0].body.content);
     assert.deepStrictEqual(sentMessages[0].body.allowed_mentions.parse, ['everyone']);
+  });
+  await t('/find_schedule warns when a newer notice could not be read', async () => {
+    store.reminders = [];
+    freeze('2026-11-19T12:00:00Z'); // the (older) maintenance is already over
+    lookup = async () => ({ found: true, item: { ...makeItem(), status: 'finished', newer_unparsed: ['Version 2.5 Maintenance Schedule'] } });
+    await findRun();
+    const c = lastEdit().body.content;
+    assert.ok(c.includes('newer notice could not be read') && c.includes('Version 2.5 Maintenance Schedule'), c);
+    freeze('2026-11-18T04:00:00Z');
   });
   await t('/find_schedule reports when nothing is found', async () => {
     lookup = async () => ({ found: false });
