@@ -84,17 +84,19 @@ module.exports = async (req, res) => {
         const ts = Math.floor(due.scheduled.toSeconds());
         const base = `${reminder.message}\n🕒 <t:${ts}:F> (<t:${ts}:R>)`;
         const mentions = [];
-        const mentionEveryone = reminder.role_id === '@everyone';
-        if (reminder.role_id && !mentionEveryone) mentions.push(`<@&${reminder.role_id}>`);
-        if (mentionEveryone) mentions.push('@everyone');
+        // The @everyone "role" has the same id as the server. A <@&id> mention
+        // of it does not ping anyone; it must be sent as @everyone.
+        const everyone =
+          Boolean(reminder.role_id) && String(reminder.role_id) === String(reminder.guild_id);
+        if (reminder.role_id) mentions.push(everyone ? '@everyone' : `<@&${reminder.role_id}>`);
         if (reminder.user_id) mentions.push(`<@${reminder.user_id}>`);
         const content = mentions.length ? `${mentions.join(' ')} ${base}` : base;
 
         await sendChannelMessage(reminder.channel_id, {
           content,
           allowed_mentions: {
-            parse: mentionEveryone ? ['everyone'] : [],
-            roles: reminder.role_id && !mentionEveryone ? [reminder.role_id] : [],
+            parse: everyone ? ['everyone'] : [],
+            roles: reminder.role_id && !everyone ? [reminder.role_id] : [],
             users: reminder.user_id ? [reminder.user_id] : [],
           },
         });

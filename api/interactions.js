@@ -10,9 +10,15 @@ const {
   deleteReminder,
   getReminder,
   updateMaintenanceTime,
-  findMaintenanceReminder,
 } = require('../lib/db');
-const { findSchedule, parseUtcTime } = require('../lib/maintenance');
+const {
+  findSchedule,
+  parseUtcTime,
+  getAnnouncementChannelId,
+  momentFromItem,
+  describeWindow,
+  buildAnnouncement,
+} = require('../lib/maintenance');
 const { resolveRecurrence } = require('../lib/schedule');
 const { runInBackground } = require('../lib/background');
 const { canUse, DENIED_MESSAGE } = require('../lib/permissions');
@@ -106,7 +112,7 @@ async function handleReminder(interaction) {
     const lines = rows.map(
       (r) =>
         `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
-        `${r.role_id === '@everyone' ? ' · @everyone' : r.role_id ? ` · role <@&${r.role_id}>` : ''}` +
+        `${r.role_id ? ` · role <@&${r.role_id}>` : ''}` +
         `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
     );
 
@@ -145,103 +151,87 @@ async function handleReminder(interaction) {
   return reply('Unknown subcommand.');
 }
 
-// /find_schedule: reading the notice site can take longer than Discord's 3s
-// limit, so answer with a "thinking..." placeholder (type 5) and replace it
-// with the result once the lookup finishes.
-const MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID = '1567911844172136478';
+// /find_schedule: read the maintenance notice from the site, then create a
+// one-time maintenance reminder (same as /reminder add with a date) in the
+// announcement channel that mentions @everyone. Reading the site can take
+// longer than Discord's 3s limit, so answer with a "thinking..." placeholder
+// (type 5) and replace it with the result when everything is done.
+async function createMaintenanceReminder(interaction) {
+  if (!interaction.guild_id) return 'This command can only be used in a server.';
+  const guildId = interaction.guild_id;
 
-function buildMaintenanceAnnouncement(item) {
-  const lines = String(item.article_text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const sections = [];
-  let current = null;
-
-  for (const line of lines) {
-    if (/^✦\s*/.test(line)) {
-      if (current) sections.push(current);
-      current = { heading: line, lines: [] };
-    } else if (current) {
-      current.lines.push(line);
-    }
+  const result = await findSchedule();
+  if (!result.found) {
+    return 'No article with a parsable "Maintenance Schedule" was found, so nothing was scheduled.';
   }
-  if (current) sections.push(current);
+  const { item } = result;
+  const { date, time } = momentFromItem(item);
+  const source = `${item.title} (${item.status}) · maintenance ${describeWindow(item)}`;
 
-  const wanted = sections.filter((section) =>
-    /maintenance\s+(schedule|compensation)/i.test(section.heading),
+  // One-time reminder, in UTC, on the date/time taken from the notice.
+  const recurrence = resolveRecurrence(undefined, date, time, 'UTC');
+  if (recurrence.error) {
+    return `Found: ${source}\nNothing was scheduled: ${recurrence.error}`;
+  }
+
+  const channelId = getAnnouncementChannelId();
+  const sameDay = (await listReminders(guildId)).filter(
+    (r) =>
+      r.kind === 'maintenance' &&
+      String(r.channel_id) === String(channelId) &&
+      String(r.run_date || '').slice(0, 10) === date,
   );
-  const body = wanted.length
-    ? wanted.map((section) => [section.heading, ...section.lines].join('\n')).join('\n\n')
-    : `✦ Maintenance Schedule\n${item.date} ${item.start_utc.slice(11, 16)} - ${item.end_utc.slice(11, 16)} UTC`;
+  const duplicate = sameDay.find(
+    (r) => String(r.reminder_time).slice(0, 5) === time && r.timezone === 'UTC',
+  );
+  if (duplicate) {
+    return (
+      `Already scheduled: reminder **#${duplicate.id}** (${dayLabel(recurrence)} ${time} UTC) in <#${channelId}>.\n` +
+      `└ ${source}\nNothing new was created.`
+    );
+  }
 
-  return `**${item.title}**\n\n${body}`.slice(0, 1500);
+  const message = buildAnnouncement(item);
+  const inserted = await addReminder({
+    guild_id: guildId,
+    channel_id: channelId,
+    user_id: null,
+    role_id: guildId, // the @everyone role has the same id as the server
+    message,
+    weekday: recurrence.weekday,
+    run_date: recurrence.run_date,
+    time,
+    timezone: 'UTC',
+    kind: 'maintenance',
+  });
+
+  const preview = message.slice(0, 350).replace(/\n/g, '\n> ');
+  const others = sameDay.map((r) => `**#${r.id}** (${String(r.reminder_time).slice(0, 5)} UTC)`);
+  return (
+    `✅ Maintenance reminder **#${inserted[0].id}** created: **${dayLabel(recurrence)} ${time} UTC** ` +
+    `in <#${channelId}>, mentioning @everyone.\n` +
+    `└ ${source}\n` +
+    (others.length
+      ? `⚠️ This channel already has a maintenance reminder on the same day: ${others.join(', ')}. ` +
+        'Delete the outdated one with `/reminder delete`.\n'
+      : '') +
+    `Preview:\n> ${preview}${message.length > 350 ? '…' : ''}`
+  );
 }
 
-// /find_schedule reads the notice and registers a one-time announcement at
-// the maintenance START time (UTC), instead of merely displaying the end hour.
 function handleFindSchedule(interaction) {
   runInBackground(
     (async () => {
       let content;
       try {
-        if (!interaction.guild_id) throw new Error('This command can only be used in a server.');
-
-        const result = await findSchedule();
-        if (!result.found) {
-          content = 'No article with a parsable "Maintenance Schedule" was found.';
-        } else {
-          const { item } = result;
-          const date = item.start_utc.slice(0, 10);
-          const time = item.start_utc.slice(11, 16);
-          const start = DateTime.fromISO(item.start_utc, { zone: 'UTC' });
-
-          if (start <= DateTime.utc()) {
-            content =
-              `Found **${item.title}**, but its maintenance start time (${date} ${time} UTC) ` +
-              'has already passed. No announcement reminder was created.';
-          } else {
-            const existing = await findMaintenanceReminder(
-              interaction.guild_id,
-              MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID,
-              date,
-              time,
-            );
-
-            if (existing.length) {
-              content =
-                `Found **${item.title}**. A reminder for **${date} ${time} UTC** ` +
-                `already exists (#${existing[0].id}); no duplicate was created.`;
-            } else {
-              const recurrence = resolveRecurrence(undefined, date, time, 'UTC');
-              if (recurrence.error) throw new Error(recurrence.error);
-
-              const inserted = await addReminder({
-                guild_id: interaction.guild_id,
-                channel_id: MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID,
-                user_id: null,
-                role_id: '@everyone',
-                message: buildMaintenanceAnnouncement(item),
-                weekday: recurrence.weekday,
-                run_date: recurrence.run_date,
-                time,
-                timezone: 'UTC',
-                kind: 'maintenance',
-              });
-
-              content =
-                `Maintenance notice found and one-time announcement reminder **#${inserted[0].id}** created.\n` +
-                `**Schedule:** ${date} ${time} - ${item.end_utc.slice(11, 16)} UTC\n` +
-                `**Channel:** <#${MAINTENANCE_ANNOUNCEMENT_CHANNEL_ID}>\n` +
-                '**Mention:** @everyone\n' +
-                `**Article:** ${item.title}`;
-            }
-          }
-        }
+        content = await createMaintenanceReminder(interaction);
       } catch (error) {
         console.error('find_schedule failed:', error);
-        content = `Could not fetch or schedule the maintenance announcement: ${error.message}`.slice(0, 1900);
+        content = `Could not fetch or schedule the maintenance: ${error.message}`;
       }
       try {
         await editOriginalResponse(interaction.application_id, interaction.token, {
-          content,
+          content: content.slice(0, 1990),
           allowed_mentions: { parse: [] },
         });
       } catch (error) {
