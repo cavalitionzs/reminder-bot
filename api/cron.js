@@ -5,6 +5,7 @@ const {
   claimReminder,
   releaseClaim,
   deactivateReminder,
+  removeReminder,
 } = require('../lib/db');
 const { sendChannelMessage } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
@@ -14,6 +15,23 @@ function safeEqual(a, b) {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
   const hb = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(ha, hb);
+}
+
+// A one-time reminder is finished (sent, or missed for good). Maintenance
+// schedules are deleted from the database; regular one-time reminders are
+// only switched off. Falls back to switching off if the delete fails.
+// Returns true when the row was deleted.
+async function finishOneTime(reminder) {
+  if (reminder.kind === 'maintenance') {
+    try {
+      await removeReminder(reminder.id);
+      return true;
+    } catch (error) {
+      console.error(`Could not delete reminder #${reminder.id}:`, error.message);
+    }
+  }
+  await deactivateReminder(reminder.id).catch(() => {});
+  return false;
 }
 
 function getProvidedSecret(req) {
@@ -48,7 +66,7 @@ module.exports = async (req, res) => {
 
   const windowMinutes = Math.max(1, Number(process.env.CATCHUP_MINUTES) || 5);
   const nowUtc = DateTime.utc();
-  const result = { checked: 0, sent: [], skipped: 0, expired: [], errors: [] };
+  const result = { checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [] };
 
   try {
     const reminders = await getActiveReminders();
@@ -59,7 +77,7 @@ module.exports = async (req, res) => {
       if (!due) {
         // A one-time reminder that was missed can never fire again: switch it off.
         if (isExpiredOnce(reminder, nowUtc, windowMinutes)) {
-          await deactivateReminder(reminder.id).catch(() => {});
+          if (await finishOneTime(reminder)) result.deleted.push(reminder.id);
           result.expired.push(reminder.id);
         }
         continue;
@@ -101,7 +119,9 @@ module.exports = async (req, res) => {
           },
         });
         result.sent.push(reminder.id);
-        if (reminder.run_date) await deactivateReminder(reminder.id).catch(() => {}); // one-time: done
+        // One-time: done. A maintenance schedule is deleted from the database now
+        // that its message is in Discord (never before: a failed send is retried).
+        if (reminder.run_date && (await finishOneTime(reminder))) result.deleted.push(reminder.id);
         console.log(`Sent reminder #${reminder.id} for ${due.scheduled.toISO()}`);
       } catch (error) {
         console.error(`Could not send reminder #${reminder.id}:`, error.message);

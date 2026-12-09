@@ -36,6 +36,11 @@ require.cache[dbPath] = {
       if (!r) return 0;
       r.reminder_time = time; r.timezone = 'UTC'; r.last_sent_date = null; return 1;
     },
+    removeReminder: async (id) => {
+      const n = store.reminders.length;
+      store.reminders = store.reminders.filter((r) => r.id !== String(id));
+      return n - store.reminders.length;
+    },
     deactivateReminder: async (id) => { store.reminders.find((x) => x.id === String(id)).is_active = false; },
     claimReminder: async (id, d) => {
       const r = store.reminders.find((x) => x.id === String(id));
@@ -423,6 +428,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     store.reminders = [];
     await findRun();
     sentMessages.length = 0;
+    const annId = store.reminders[0].id;
     freeze('2026-11-19T09:00:10Z');
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
@@ -431,7 +437,36 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(m.body.content.startsWith('@everyone **[Maintenance] Version 1.2 Update Notice**'), m.body.content);
     assert.ok(m.body.content.length <= 2000);
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
-    assert.strictEqual(store.reminders[0].is_active, false); // one-time: finished
+    assert.deepStrictEqual(JSON.parse(res.body).deleted, [annId]);
+    assert.strictEqual(store.reminders.length, 0); // sent -> deleted from the database
+  });
+  const maintRow = (id, extra = {}) => ({ id, guild_id: 'G1', channel_id: ANN_CHANNEL, role_id: 'G1', message: 'm', weekday: 4,
+    run_date: '2026-11-19', reminder_time: '09:00', timezone: 'UTC', kind: 'maintenance', is_active: true, last_sent_date: null, ...extra });
+  await t('a failed send keeps the maintenance row (so it is retried, not lost)', async () => {
+    store.reminders = [maintRow('201')]; sentMessages.length = 0;
+    freeze('2026-11-19T09:00:10Z'); failNextSend = true;
+    const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    const body = JSON.parse(res.body);
+    assert.strictEqual(body.errors.length, 1); assert.deepStrictEqual(body.deleted, []);
+    assert.strictEqual(store.reminders.length, 1);
+    const res2 = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res2); // retry
+    assert.deepStrictEqual(JSON.parse(res2.body).deleted, ['201']);
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('a maintenance schedule that was missed is cleaned up (deleted) too', async () => {
+    store.reminders = [maintRow('202')]; sentMessages.length = 0;
+    freeze('2026-11-19T10:00:00Z'); // 1 hour late, past the catch-up window
+    const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    const body = JSON.parse(res.body);
+    assert.deepStrictEqual(body.sent, []); assert.deepStrictEqual(body.expired, ['202']); assert.deepStrictEqual(body.deleted, ['202']);
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('a regular one-time reminder is only switched off, not deleted', async () => {
+    store.reminders = [maintRow('203', { kind: 'reminder', role_id: null })]; sentMessages.length = 0;
+    freeze('2026-11-19T09:00:10Z');
+    const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    assert.deepStrictEqual(JSON.parse(res.body).sent, ['203']); assert.deepStrictEqual(JSON.parse(res.body).deleted, []);
+    assert.strictEqual(store.reminders.length, 1); assert.strictEqual(store.reminders[0].is_active, false);
   });
   await t('cron: picking the @everyone role in /reminder add also pings everyone', async () => {
     store.reminders = []; sentMessages.length = 0;
@@ -649,22 +684,29 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(store.reminders[0].reminder_time, '10:00');
     store.reminders[0].reminder_time = '09:00';
   });
-  await t('cron sends the one-time reminder once, deactivates it, and never repeats next Thursday', async () => {
+  let sentMaintId;
+  await t('cron sends the one-time maintenance reminder once, DELETES it, and never repeats next Thursday', async () => {
     sentMessages.length = 0;
+    sentMaintId = Number(store.reminders[0].id);
     freeze('2026-11-19T09:00:10Z');
     let res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
     assert.ok(sentMessages[0].body.content.startsWith('Maintenance Update Complete!'));
-    assert.strictEqual(store.reminders[0].is_active, false);
+    assert.strictEqual(store.reminders.length, 0);
     freeze('2026-11-26T09:00:10Z'); // next Thursday
     res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 0); assert.strictEqual(sentMessages.length, 1);
     const list = await run(mcmd('reminder', [{ name: 'list', type: 1, options: [] }]));
     assert.ok(list.data.content.startsWith('No active'), JSON.stringify(list));
   });
-  await t('update refuses a one-time schedule that was already sent', async () => {
-    const id = Number(store.reminders[0].id);
-    const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '11:00' }]));
+  await t('update of a maintenance schedule that was already sent+deleted says not found', async () => {
+    const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: sentMaintId }, { name: 'time', type: 3, value: '11:00' }]));
+    assert.ok(out.data.content.includes('was not found'), out.data.content);
+  });
+  await t('update refuses a one-time schedule that is switched off (delete fallback)', async () => {
+    store.reminders = [{ id: '90', guild_id: 'G1', channel_id: 'C1', user_id: null, role_id: null, message: 'm', weekday: 4,
+      run_date: '2026-11-19', reminder_time: '09:00', timezone: 'UTC', kind: 'maintenance', is_active: false, last_sent_date: null }];
+    const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 90 }, { name: 'time', type: 3, value: '11:00' }]));
     assert.ok(out.data.content.includes('already sent'), out.data.content);
   });
   await t('a missed one-time reminder is deactivated by cron instead of lingering', async () => {
@@ -692,12 +734,12 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(row.weekday, 3); assert.strictEqual(row.run_date, '2026-11-18');
     assert.strictEqual(row.user_id, ADMIN_ID); assert.strictEqual(row.timezone, 'UTC');
   });
-  await t('cron sends it at 04:17 UTC with the mention, then switches it off', async () => {
+  await t('cron sends it at 04:17 UTC with the mention, then deletes it', async () => {
     freeze('2026-11-18T04:17:10Z');
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
     assert.ok(sentMessages[0].body.content.startsWith(`<@${ADMIN_ID}> Testing`), sentMessages[0].body.content);
-    assert.strictEqual(store.reminders[0].is_active, false);
+    assert.strictEqual(store.reminders.length, 0);
   });
   await t('/reminder add also works with a date and no weekday', async () => {
     freeze('2026-11-18T04:00:00Z'); store.reminders = [];
