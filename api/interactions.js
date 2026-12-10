@@ -23,7 +23,7 @@ const {
 } = require('../lib/maintenance');
 const { resolveRecurrence } = require('../lib/schedule');
 const { runInBackground } = require('../lib/background');
-const { canUse, DENIED_MESSAGE } = require('../lib/permissions');
+const { canUse, DENIED_MESSAGE, isAuthorized } = require('../lib/permissions');
 const { buildHelpEmbed } = require('../lib/help');
 const { buildPromoMessage } = require('../lib/promote');
 
@@ -92,6 +92,7 @@ async function handleReminder(interaction) {
     const inserted = await addReminder({
       guild_id: guildId,
       channel_id: opts.channel,
+      created_by_user_id: userId,
       user_id: mention ? userId : null,
       role_id: opts.role || null,
       message: opts.message,
@@ -137,12 +138,30 @@ async function handleReminder(interaction) {
 
   if (sub.name === 'delete') {
     const id = opts.id;
+    const found = await getReminder(id, guildId);
+    if (!found.length) return reply(`Reminder **#${id}** was not found in this server.`);
+
+    const reminder = found[0];
+    const callerId = String(userId || '');
+    const channelId = String(reminder.channel_id || '');
+    const ownerDeleteChannelId = '1580501750865989642';
+    const privileged = isAuthorized(interaction);
+    const isOwnerDeleteChannel = channelId === ownerDeleteChannelId;
+    const isOwner = Boolean(reminder.created_by_user_id) && String(reminder.created_by_user_id) === callerId;
+
+    // The designated creator-managed channel allows users to delete their own
+    // scheduled posts. Admin/Vice can always intervene. All other channels
+    // remain privileged-only, including the self-promotion default channel.
+    const allowed = privileged || (isOwnerDeleteChannel && isOwner);
+    if (!allowed) {
+      if (isOwnerDeleteChannel) {
+        return reply('⛔ You can only delete your own scheduled post in this channel. Admin/Vice members can delete any post.');
+      }
+      return reply('⛔ This reminder can only be deleted by an Admin or Vice member.');
+    }
+
     const deleted = await deleteReminder(id, guildId);
-    return reply(
-      deleted
-        ? `Reminder **#${id}** deleted.`
-        : `Reminder **#${id}** was not found in this server.`,
-    );
+    return reply(deleted ? `Reminder **#${id}** deleted.` : `Reminder **#${id}** was not found in this server.`);
   }
 
   if (sub.name === 'timezone') {
@@ -204,6 +223,7 @@ async function createMaintenanceReminder(interaction) {
   const finish = await addReminder({
     guild_id: guildId,
     channel_id: channelId,
+    created_by_user_id: (interaction.member && interaction.member.user && interaction.member.user.id) || (interaction.user && interaction.user.id) || null,
     user_id: null,
     role_id: guildId, // the @everyone role has the same id as the server
     message: finishMessage,
@@ -226,6 +246,7 @@ async function createMaintenanceReminder(interaction) {
     const info = await addReminder({
       guild_id: guildId,
       channel_id: channelId,
+      created_by_user_id: (interaction.member && interaction.member.user && interaction.member.user.id) || (interaction.user && interaction.user.id) || null,
       user_id: null,
       role_id: guildId,
       message: infoMessage,
@@ -308,6 +329,7 @@ async function handleMaintenanceSchedule(interaction) {
   const inserted = await addReminder({
     guild_id: interaction.guild_id,
     channel_id: opts.channel,
+    created_by_user_id: userId,
     user_id: mention ? userId : null,
     role_id: opts.role || null,
     message: opts.message || DEFAULT_MAINTENANCE_MESSAGE,
@@ -462,8 +484,8 @@ async function handleSelfPromote(interaction, type) {
   const built = buildPromoMessage(type, opts);
   if (built.error) return reply(built.error);
 
-  const channelId = opts.channel || ANNOUNCEMENT_CHANNEL_ID;
-  if (!channelId) return reply('Set ANNOUNCEMENT_CHANNEL_ID in the environment or select a channel with the `channel` option.');
+  const channelId = opts.channel || process.env.SELF_PROMOTE_CHANNEL_ID;
+  if (!channelId) return reply('Set SELF_PROMOTE_CHANNEL_ID in the environment or select a channel with the `channel` option.');
   const roleId = opts.role || guildId; // the @everyone role has the same id as the server
   const at = momentNextMinute();
   const recurrence = resolveRecurrence(undefined, at.date, at.time, 'UTC');
@@ -472,6 +494,7 @@ async function handleSelfPromote(interaction, type) {
   const inserted = await addReminder({
     guild_id: guildId,
     channel_id: channelId,
+    created_by_user_id: (interaction.member && interaction.member.user && interaction.member.user.id) || (interaction.user && interaction.user.id) || null,
     user_id: null,
     role_id: roleId,
     message: built.message,

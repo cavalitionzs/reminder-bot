@@ -13,6 +13,9 @@ process.env.DISCORD_PUBLIC_KEY = pubHex;
 process.env.CRON_SECRET = 'test-secret';
 process.env.DISCORD_TOKEN = 'fake-token';
 process.env.ANNOUNCEMENT_CHANNEL_ID = 'ACI1';
+process.env.SELF_PROMOTE_CHANNEL_ID = 'SF1';
+process.env.ADMIN_USER_ID = 'ADMIN1';
+process.env.VICE_ROLE_ID = 'VICE1';
 
 // ---- In-memory fake of lib/db.js ----
 const store = { reminders: [], nextId: 1 };
@@ -891,13 +894,13 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.deepStrictEqual(out.data.allowed_mentions, { parse: [] });
     assert.strictEqual(store.reminders.length, 1);
     const r = store.reminders[0];
-    assert.strictEqual(r.kind, 'promo_live'); assert.strictEqual(r.role_id, 'G1'); assert.strictEqual(r.channel_id, ANN_CHANNEL);
+    assert.strictEqual(r.kind, 'promo_live'); assert.strictEqual(r.role_id, 'G1'); assert.strictEqual(r.channel_id, 'SF1'); assert.strictEqual(r.created_by_user_id, ADMIN_ID);
     assert.strictEqual(r.run_date, '2026-12-10'); assert.strictEqual(r.reminder_time, '05:01'); assert.strictEqual(r.timezone, 'UTC'); assert.strictEqual(r.weekday, 4);
     freeze('2026-12-10T05:00:50Z'); assert.deepStrictEqual((await runCron()).sent, []); // not yet
     freeze('2026-12-10T05:01:05Z'); const body = await runCron();
     assert.deepStrictEqual(body.sent, [r.id]); assert.deepStrictEqual(body.deleted, [r.id]);
     const m = sentMessages[0];
-    assert.ok(m.url.endsWith(`/channels/${ANN_CHANNEL}/messages`), m.url);
+    assert.ok(m.url.endsWith('/channels/SF1/messages'), m.url);
     assert.strictEqual(m.body.content, '@everyone');
     assert.ok(m.body.embeds[0].description.startsWith(`🔴 **Cavalitionzs** is live over at ${YT}\n🕒`), m.body.embeds[0].description);
     assert.strictEqual(m.body.embeds[0].color, 0xed4245); // live: red
@@ -936,6 +939,43 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     }
     assert.strictEqual(store.reminders.length, 2);
     store.reminders = [];
+  });
+  await t('/reminder delete: creator-managed channel owner can delete, another member cannot, Admin/Vice override', async () => {
+    process.env.SELF_PROMOTE_CHANNEL_ID = 'SF1';
+    store.reminders = [];
+    const creator = { user: { id: 'USER1' }, roles: [] };
+    const other = { user: { id: 'USER2' }, roles: [] };
+    const makePromo = async () => {
+      const res = await run({ ...mcmd('self_promote_live', [sopt('name', 'Creator'), sopt('url', YT), sopt('channel', '1580501750865989642', 7)], { member: creator }) });
+      assert.ok(res.data.content.includes('will be posted'));
+      return store.reminders[0].id;
+    };
+    let id = await makePromo();
+    let res = await run({ ...cmd('delete', [sopt('id', Number(id), 4)], other) });
+    assert.ok(res.data.content.includes('only delete your own'));
+    assert.strictEqual(store.reminders.length, 1);
+    res = await run({ ...cmd('delete', [sopt('id', Number(id), 4)], creator) });
+    assert.ok(res.data.content.includes('deleted'));
+    assert.strictEqual(store.reminders.length, 0);
+
+    id = await makePromo();
+    res = await run({ ...cmd('delete', [sopt('id', Number(id), 4)], { user: { id: 'ADMIN1' }, roles: [] }) });
+    assert.ok(res.data.content.includes('deleted'));
+    assert.strictEqual(store.reminders.length, 0);
+
+    id = await makePromo();
+    res = await run({ ...cmd('delete', [sopt('id', Number(id), 4)], { user: { id: 'USER3' }, roles: ['VICE1'] }) });
+    assert.ok(res.data.content.includes('deleted'));
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('/reminder delete: configured admin-only channels reject regular users', async () => {
+    store.reminders = [{ id: '800', guild_id: 'G1', channel_id: '1568092313077682276', created_by_user_id: 'USER1', is_active: true }];
+    const res = await run({ ...cmd('delete', [sopt('id', 800, 4)], { user: { id: 'USER1' }, roles: [] }) });
+    assert.ok(res.data.content.includes('Admin or Vice'));
+    assert.strictEqual(store.reminders.length, 1);
+    const admin = await run({ ...cmd('delete', [sopt('id', 800, 4)], { user: { id: 'ADMIN1' }, roles: [] }) });
+    assert.ok(admin.data.content.includes('deleted'));
+    assert.strictEqual(store.reminders.length, 0);
   });
   await t('announcement embed: colours per kind, YouTube thumbnail, /reminder add mention on its own line', () => {
     const { buildAnnouncementPayload, youtubeId } = require('../lib/announce');

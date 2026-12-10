@@ -39,13 +39,16 @@ ALTER TABLE reminders ADD COLUMN IF NOT EXISTS run_date DATE;
 -- 'reminder' = /reminder add, 'maintenance' = /maintenance_schedule
 ALTER TABLE reminders ADD COLUMN IF NOT EXISTS kind VARCHAR(20) NOT NULL DEFAULT 'reminder';
 
+-- Original creator, used to authorize creator-only deletion in the designated channel.
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS created_by_user_id VARCHAR(30);
+
 CREATE INDEX IF NOT EXISTS idx_reminders_active
   ON reminders (is_active, guild_id, weekday, reminder_time);
 `;
 
 pool
   .query(sql)
-  .then(() => console.log('Table "reminders" is ready (with role_id, kind, run_date, and nullable weekday).'))
+  .then(() => console.log('Table "reminders" is ready (with role_id, kind, run_date, nullable weekday, and created_by_user_id).'))
   .catch((e) => {
     console.error('Failed:', e.message);
     process.exitCode = 1;
