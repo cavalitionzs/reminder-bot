@@ -396,7 +396,7 @@ async function handleMaintenanceScheduleUpdate(interaction) {
   );
 }
 
-// /force_maintenance_schedule_update: the maintenance ended earlier than
+// /force_maintenance_update: the maintenance ended earlier than
 // estimated. Move the "maintenance finished" message to the next minute.
 async function handleForceMaintenanceScheduleUpdate(interaction) {
   if (!interaction.guild_id) {
@@ -510,7 +510,7 @@ module.exports = async (req, res) => {
     } else if (
       interaction.type === 2 &&
       interaction.data &&
-      interaction.data.name === 'force_maintenance_schedule_update'
+      interaction.data.name === 'force_maintenance_update'
     ) {
       payload = await handleForceMaintenanceScheduleUpdate(interaction);
     } else {

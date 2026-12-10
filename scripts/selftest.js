@@ -1,3 +1,4 @@
+const fs = require('fs');
 // Offline self-test: no database, no Discord. Run with `npm test`.
 const assert = require('assert');
 const crypto = require('crypto');
@@ -165,6 +166,19 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(out.data.embeds[0].description.includes('Mon 02:00'));
   });
 
+  console.log('Command definitions (Discord limits)');
+  await t('command names <= 32 chars, descriptions <= 100 chars, valid name characters', async () => {
+    const src = fs.readFileSync(require('path').join(__dirname, '../lib/commands.js'), 'utf8');
+    const names = [...src.matchAll(/\.setName\(\s*"([^"]*)"/g)].map((m) => m[1]);
+    const descs = [...src.matchAll(/\.setDescription\(\s*"([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(names.length >= 15 && descs.length >= 15, `${names.length} names, ${descs.length} descriptions found`);
+    for (const n of names) {
+      assert.ok(n.length >= 1 && n.length <= 32, `name too long (${n.length}): ${n}`);
+      assert.ok(/^[-_a-z0-9]+$/.test(n), `invalid name: ${n}`);
+    }
+    for (const d of descs) assert.ok([...d].length >= 1 && [...d].length <= 100, `description too long (${[...d].length}): ${d}`);
+  });
+
   console.log('Permissions and /reminder help');
   const stranger = { user: { id: 'U-RANDOM' }, roles: ['some-other-role'] };
   const vice = { user: { id: 'U-VICE' }, roles: ['x', VICE_ROLE] };
@@ -178,7 +192,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await call(cmd('help', [], stranger));
     const e = out.data.embeds[0];
     const text = JSON.stringify(e);
-    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update', '/force_maintenance_schedule_update']) {
+    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update', '/force_maintenance_update']) {
       assert.ok(text.includes(c), c);
     }
     assert.ok(e.fields.every((f) => f.value.length <= 1024 && f.name.length <= 256));
@@ -200,7 +214,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(out.data.content.includes('permission'));
   });
   await t('normal member cannot use the maintenance commands', async () => {
-    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_schedule_update']) {
+    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_update']) {
       const out = await call(mc(name, stranger));
       assert.strictEqual(out.type, 4, name);
       assert.ok(out.data.content.includes('permission'), name);
@@ -765,7 +779,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   });
   // ---- postponed (date) and ended early (force) ----
   const upd = (opts) => run(mcmd('maintenance_schedule_update', opts));
-  const frc = (opts = []) => run(mcmd('force_maintenance_schedule_update', opts));
+  const frc = (opts = []) => run(mcmd('force_maintenance_update', opts));
   const pend = (id, extra = {}) => maintRow(String(id), { run_date: '2026-12-09', reminder_time: '10:00', weekday: 3, ...extra });
   await t('update: postponed to the next day (date only) keeps the time, fixes the weekday', async () => {
     freeze('2026-12-08T04:00:00Z'); store.reminders = [pend(301)];
@@ -838,7 +852,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   await t('force/update are only for Admin / Vice', async () => {
     store.reminders = [pend(340)];
     const stranger = { user: { id: 'U-RANDOM' }, roles: ['x'] };
-    for (const n of ['force_maintenance_schedule_update', 'maintenance_schedule_update']) {
+    for (const n of ['force_maintenance_update', 'maintenance_schedule_update']) {
       const res = mockRes();
       await interactions(signed({ ...mcmd(n, [{ name: 'id', type: 4, value: 340 }, { name: 'time', type: 3, value: '09:31' }]), member: stranger }), res);
       assert.ok(JSON.parse(res.body).data.content.includes('permission'), n);
