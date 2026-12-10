@@ -44,13 +44,23 @@ const dayLabel = (r) =>
 const DEFAULT_MAINTENANCE_MESSAGE = '🔧 Maintenance schedule reminder';
 
 function reply(content) {
-  return { type: 4, data: { content, flags: EPHEMERAL } };
+  // Ephemeral command responses are informational: display mentions without
+  // triggering a ping. In particular, @everyone is rendered as plain text.
+  return { type: 4, data: { content, flags: EPHEMERAL, allowed_mentions: { parse: [] } } };
 }
 
 function optionsMap(options = []) {
   const map = {};
   for (const o of options) map[o.name] = o.value;
   return map;
+}
+
+// Display the special @everyone role as plain text in command confirmations
+// and lists. A role mention token for the guild ID can otherwise be rendered
+// inconsistently by clients; actual scheduled pings are handled in announce.js.
+function roleDisplay(roleId, guildId) {
+  if (!roleId) return '';
+  return String(roleId) === String(guildId) ? '@everyone' : `<@&${roleId}>`;
 }
 
 async function handleReminder(interaction) {
@@ -104,7 +114,7 @@ async function handleReminder(interaction) {
 
     return reply(
       `Reminder **#${inserted[0].id}** created: **${dayLabel(recurrence)} ${time}** (${timezone}) in <#${opts.channel}>` +
-        `${opts.role ? `, mentioning <@&${opts.role}>` : ''}` +
+        `${opts.role ? `, mentioning ${roleDisplay(opts.role, guildId)}` : ''}` +
         `${mention ? ', mentioning you' : ''}.`,
     );
   }
@@ -116,7 +126,7 @@ async function handleReminder(interaction) {
     const lines = rows.map(
       (r) =>
         `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : String(r.kind || '').startsWith('promo') ? ' 📣' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
-        `${r.role_id ? ` · role <@&${r.role_id}>` : ''}` +
+        `${r.role_id ? ` · role ${roleDisplay(r.role_id, r.guild_id)}` : ''}` +
         `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
     );
 
@@ -342,7 +352,7 @@ async function handleMaintenanceSchedule(interaction) {
 
   return reply(
     `Maintenance schedule **#${inserted[0].id}** created: **${dayLabel(recurrence)} ${time} UTC** in <#${opts.channel}>` +
-      `${opts.role ? `, mentioning <@&${opts.role}>` : ''}` +
+      `${opts.role ? `, mentioning ${roleDisplay(opts.role, interaction.guild_id)}` : ''}` +
       `${mention ? ', mentioning you' : ''}.\n` +
       `Change the time later with \`/maintenance_schedule_update id:${inserted[0].id}\`.`,
   );
