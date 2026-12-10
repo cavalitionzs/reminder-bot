@@ -70,6 +70,7 @@ Notes:
 - When the time is changed, the "already sent today" marker is reset so the new time can still fire on the same day.
 - `/find_schedule` settings: `ANNOUNCEMENT_CHANNEL_ID` (required for maintenance announcements; set it to your private announcement channel ID) and `MAINTENANCE_REMIND_AT` (optional; `end` = default, send when the maintenance ends; `start` = send when it starts). The bot needs **View Channel**, **Send Messages** and **Mention Everyone** in that channel.
 - `/self_promote_live` and `/self_promote_content` use `SELF_PROMOTE_CHANNEL_ID` as their default destination. The optional `channel` option overrides this default.
+- Regular reminder embed colours can be configured by channel: `BOSS_SCHEDULE_CHANNEL_ID` uses light blue (`0x0077be`), while `SERVER_RESET_CHANNEL_ID` uses light purple (`0xc3a6ff`). Other channels use cyan (`0x00ffff`). These variables are optional; if unset, reminders use cyan.
 - `/reminder delete` permission is based on the reminder destination channel: only Admin/Vice can delete in the designated admin-only channels; in the designated creator-managed channel, the creator can delete their own reminder while Admin/Vice can delete any reminder. Other channels remain Admin/Vice-only.
 - The `created_by_user_id` migration tracks creators for reminders created after the update. Existing reminders with no creator recorded can still be deleted by Admin/Vice.
 - The `@everyone` role has the same ID as the server; the cron job sends it as a real `@everyone` ping (also when you pick `@everyone` as `role` in `/reminder add`).
@@ -122,7 +123,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 1. Put the whole contents of this folder in the GitHub repository connected to your Vercel project (replacing the old contents). **Do not commit `.env`.**
 2. In Vercel: **Project → Settings → Environment Variables**, add:
-   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
+   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `BOSS_SCHEDULE_CHANNEL_ID` (optional; light-blue reminder cards), `SERVER_RESET_CHANNEL_ID` (optional; light-purple reminder cards), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
    (`CLIENT_ID` and `GUILD_ID` are only used locally to register commands.)
 3. Make sure **Framework Preset = Other** and the Root Directory points to this folder.
 4. Redeploy after saving the environment variables.
@@ -265,6 +266,7 @@ Notes:
 - When the time is changed, the "already sent today" marker is reset so the new time can still fire on the same day.
 - `/find_schedule` settings: `ANNOUNCEMENT_CHANNEL_ID` (required for maintenance announcements; set it to your private announcement channel ID) and `MAINTENANCE_REMIND_AT` (optional; `end` = default, send when the maintenance ends; `start` = send when it starts). The bot needs **View Channel**, **Send Messages** and **Mention Everyone** in that channel.
 - `/self_promote_live` and `/self_promote_content` use `SELF_PROMOTE_CHANNEL_ID` as their default destination. The optional `channel` option overrides this default.
+- Regular reminder embed colours can be configured by channel: `BOSS_SCHEDULE_CHANNEL_ID` uses light blue (`0x0077be`), while `SERVER_RESET_CHANNEL_ID` uses light purple (`0xc3a6ff`). Other channels use cyan (`0x00ffff`). These variables are optional; if unset, reminders use cyan.
 - `/reminder delete` permission is based on the reminder destination channel: only Admin/Vice can delete in the designated admin-only channels; in the designated creator-managed channel, the creator can delete their own reminder while Admin/Vice can delete any reminder. Other channels remain Admin/Vice-only.
 - The `created_by_user_id` migration tracks creators for reminders created after the update. Existing reminders with no creator recorded can still be deleted by Admin/Vice.
 - The `@everyone` role has the same ID as the server; the cron job sends it as a real `@everyone` ping (also when you pick `@everyone` as `role` in `/reminder add`).
@@ -317,7 +319,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 1. Put the whole contents of this folder in the GitHub repository connected to your Vercel project (replacing the old contents). **Do not commit `.env`.**
 2. In Vercel: **Project → Settings → Environment Variables**, add:
-   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
+   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `BOSS_SCHEDULE_CHANNEL_ID` (optional; light-blue reminder cards), `SERVER_RESET_CHANNEL_ID` (optional; light-purple reminder cards), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
    (`CLIENT_ID` and `GUILD_ID` are only used locally to register commands.)
 3. Make sure **Framework Preset = Other** and the Root Directory points to this folder.
 4. Redeploy after saving the environment variables.
