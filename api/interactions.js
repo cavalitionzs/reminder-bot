@@ -485,7 +485,7 @@ async function handleSelfPromote(interaction, type) {
   if (built.error) return reply(built.error);
 
   const channelId = opts.channel || process.env.SELF_PROMOTE_CHANNEL_ID;
-  if (!channelId) return reply('Set SELF_PROMOTE_CHANNEL_ID in the environment or select a channel with the `channel` option.');
+  if (!channelId) return reply('select a channel with the `channel` option.');
   const roleId = opts.role || guildId; // the @everyone role has the same id as the server
   const at = momentNextMinute();
   const recurrence = resolveRecurrence(undefined, at.date, at.time, 'UTC');
