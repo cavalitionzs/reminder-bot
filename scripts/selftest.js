@@ -206,16 +206,40 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await call(cmd('list', [], stranger));
     assert.ok(out.data.embeds || out.data.content.includes('No active'));
   });
-  await t('normal member cannot /reminder add, delete or timezone', async () => {
+  await t('normal member cannot /reminder add or timezone', async () => {
     const before = store.reminders.length;
     let out = await call(cmd('add', permAddOpts, stranger));
-    assert.ok(out.data.content.includes('permission'), out.data.content);
-    assert.strictEqual(store.reminders.length, before);
-    out = await call(cmd('delete', [{ name: 'id', type: 4, value: 1 }], stranger));
-    assert.ok(out.data.content.includes('permission'));
+    assert.ok(out.data.content.toLowerCase().includes('permission'), out.data.content);
     assert.strictEqual(store.reminders.length, before);
     out = await call(cmd('timezone', [], stranger));
-    assert.ok(out.data.content.includes('permission'));
+    assert.ok(out.data.content.toLowerCase().includes('permission'), out.data.content);
+  });
+  await t('normal member cannot delete reminders in privileged-only channels', async () => {
+    const before = store.reminders.length;
+    const out = await call(cmd('delete', [{ name: 'id', type: 4, value: 1 }], stranger));
+    assert.ok(out.data.content.includes('Admin or Vice'), out.data.content);
+    assert.strictEqual(store.reminders.length, before);
+  });
+  await t('creator can delete own reminder in the creator-managed channel, but not another user reminder', async () => {
+    const creatorId = 'U-CREATOR';
+    const otherId = 'U-OTHER';
+    const channelId = '1580501750865989642';
+    const own = await require('../lib/db').addReminder({ guild_id: 'G1', channel_id: channelId, created_by_user_id: creatorId,
+      message: 'creator-owned', weekday: 1, time: '03:00', timezone: 'UTC' });
+    const ownId = Number(own[0].id);
+    const other = await require('../lib/db').addReminder({ guild_id: 'G1', channel_id: channelId, created_by_user_id: otherId,
+      message: 'other-owned', weekday: 1, time: '03:00', timezone: 'UTC' });
+    const otherIdNum = Number(other[0].id);
+
+    let out = await call(cmd('delete', [{ name: 'id', type: 4, value: otherIdNum }],
+      { user: { id: creatorId }, roles: [] }));
+    assert.ok(out.data.content.includes('only delete your own'), out.data.content);
+    assert.ok(store.reminders.some((r) => r.id === String(otherIdNum)));
+
+    out = await call(cmd('delete', [{ name: 'id', type: 4, value: ownId }],
+      { user: { id: creatorId }, roles: [] }));
+    assert.ok(out.data.content.includes('deleted'), out.data.content);
+    assert.ok(!store.reminders.some((r) => r.id === String(ownId)));
   });
   await t('normal member cannot use the maintenance commands', async () => {
     for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_update']) {
@@ -985,6 +1009,17 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(youtubeId('https://twitch.tv/someone'), null);
     const live = buildAnnouncementPayload({ guild_id: 'G', role_id: 'G', kind: 'promo_live', message: '🔴 **C** is live over at https://youtu.be/iwKHvnZ5Afw' }, 100);
     assert.strictEqual(live.content, '@everyone');
+    assert.strictEqual((live.content.match(/@/g) || []).length, 1, 'the @everyone mention must contain exactly one @');
+    const weeklyReset = buildAnnouncementPayload({
+      guild_id: '1567909767056461895',
+      role_id: '1567909767056461895',
+      user_id: null,
+      kind: 'reminder',
+      message: "Weekly reset, don't forget to claim weekly resources!",
+    }, 100);
+    assert.strictEqual(weeklyReset.content, '@everyone');
+    assert.strictEqual((weeklyReset.content.match(/@/g) || []).length, 1);
+    assert.deepStrictEqual(weeklyReset.allowed_mentions.parse, ['everyone']);
     assert.strictEqual(live.embeds[0].image.url, 'https://i.ytimg.com/vi/iwKHvnZ5Afw/hqdefault.jpg');
     const rem = buildAnnouncementPayload({ guild_id: 'G', user_id: 'U1', kind: 'reminder', message: 'testing' }, 100);
     assert.strictEqual(rem.content, '<@U1>');
