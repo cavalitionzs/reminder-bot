@@ -26,6 +26,7 @@ const { runInBackground } = require('../lib/background');
 const { canUse, DENIED_MESSAGE, isAuthorized } = require('../lib/permissions');
 const { buildHelpEmbed } = require('../lib/help');
 const { buildPromoMessage } = require('../lib/promote');
+const { colorFor } = require('../lib/announce');
 
 const EPHEMERAL = 64; // MessageFlags.Ephemeral
 const DAY_NAMES = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -123,24 +124,38 @@ async function handleReminder(interaction) {
     const rows = await listReminders(guildId);
     if (!rows.length) return reply('No active reminders in this server yet.');
 
-    const lines = rows.map(
-      (r) =>
-        `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : String(r.kind || '').startsWith('promo') ? ' 📣' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
-        `${r.role_id ? ` · role ${roleDisplay(r.role_id, r.guild_id)}` : ''}` +
-        `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
-    );
+    // A Discord embed has only one border colour. Group reminders by their
+    // destination channel so each channel can have its own colour in the list.
+    const groups = new Map();
+    for (const r of rows) {
+      // Keep non-regular announcement kinds separate so their established
+      // maintenance/promotion colours remain intact in the list.
+      const channelId = String(r.channel_id || '');
+      const kind = String(r.kind || 'reminder');
+      const key = `${channelId}:${kind}`;
+      if (!groups.has(key)) groups.set(key, { channelId, kind, rows: [] });
+      groups.get(key).rows.push(r);
+    }
+
+    const embeds = [...groups.values()].slice(0, 10).map(({ channelId, kind, rows: channelRows }) => {
+      const lines = channelRows.map(
+        (r) =>
+          `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : String(r.kind || '').startsWith('promo') ? ' 📣' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone}` +
+          `${r.role_id ? ` · role ${roleDisplay(r.role_id, r.guild_id)}` : ''}` +
+          `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
+      );
+      return {
+        title: 'Reminders',
+        description: `**Channel:** <#${channelId}>\n\n${lines.join('\n\n')}`.slice(0, 4000),
+        color: colorFor(kind, channelId),
+      };
+    });
 
     return {
       type: 4,
       data: {
         flags: EPHEMERAL,
-        embeds: [
-          {
-            title: 'Reminders',
-            description: lines.join('\n\n').slice(0, 4000),
-            color: 0x7652d4,
-          },
-        ],
+        embeds,
         allowed_mentions: { parse: [] },
       },
     };

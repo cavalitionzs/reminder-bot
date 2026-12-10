@@ -14,6 +14,8 @@ process.env.CRON_SECRET = 'test-secret';
 process.env.DISCORD_TOKEN = 'fake-token';
 process.env.ANNOUNCEMENT_CHANNEL_ID = 'ACI1';
 process.env.SELF_PROMOTE_CHANNEL_ID = 'SF1';
+process.env.BOSS_SCHEDULE_CHANNEL_ID = 'BOSS1';
+process.env.SERVER_RESET_CHANNEL_ID = 'RESET1';
 process.env.ADMIN_USER_ID = 'ADMIN1';
 process.env.VICE_ROLE_ID = 'VICE1';
 
@@ -191,6 +193,18 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(out.data.embeds[0].title, 'Reminders');
     assert.ok(out.data.embeds[0].description.includes('Mon 02:00'));
   });
+  await t('/reminder list uses a separate colour-coded embed for each destination channel', async () => {
+    store.reminders = [
+      { id: '901', guild_id: 'G1', channel_id: 'BOSS1', message: 'Boss schedule', weekday: 1, reminder_time: '10:00', timezone: 'UTC', kind: 'reminder', is_active: true },
+      { id: '902', guild_id: 'G1', channel_id: 'RESET1', message: 'Server reset', weekday: 1, reminder_time: '07:00', timezone: 'UTC', kind: 'reminder', is_active: true },
+    ];
+    const res = mockRes(); await interactions(signed(cmd('list', [])), res);
+    const out = JSON.parse(res.body);
+    assert.strictEqual(out.data.embeds.length, 2);
+    const byDescription = Object.fromEntries(out.data.embeds.map((e) => [e.description, e.color]));
+    assert.ok(out.data.embeds.some((e) => e.description.includes('Boss schedule') && e.color === 0x0077be));
+    assert.ok(out.data.embeds.some((e) => e.description.includes('Server reset') && e.color === 0xc3a6ff));
+  });
 
   console.log('Command definitions (Discord limits)');
   await t('command names <= 32 chars, descriptions <= 100 chars, valid name characters', async () => {
@@ -353,7 +367,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const expected = Date.parse('2026-11-09T02:00:00Z') / 1000;
     const e = m.body.embeds[0];
     assert.strictEqual(e.description, `Don't forget the raid!\n🕒 <t:${expected}:F> (<t:${expected}:R>)`, e.description);
-    assert.strictEqual(e.color, 0xc3a6ff); // /reminder add: light purple
+    assert.strictEqual(e.color, 0x00ffff); // other channels: cyan default
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: [], roles: ['R1'], users: [] });
   });
   await t('second call in same window does NOT send again', async () => {
@@ -988,6 +1002,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   });
   await t('/reminder delete: creator-managed channel owner can delete, another member cannot, Admin/Vice override', async () => {
     process.env.SELF_PROMOTE_CHANNEL_ID = 'SF1';
+process.env.BOSS_SCHEDULE_CHANNEL_ID = 'BOSS1';
+process.env.SERVER_RESET_CHANNEL_ID = 'RESET1';
     store.reminders = [];
     const creator = { user: { id: 'USER1' }, roles: [] };
     const other = { user: { id: 'USER2' }, roles: [] };
@@ -1049,7 +1065,11 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(rem.embeds[0].image, undefined);
     const colors = ['maintenance_info', 'maintenance', 'promo_live', 'promo_content', 'reminder', undefined]
       .map((kind) => buildAnnouncementPayload({ guild_id: 'G', kind, message: 'x' }, 1).embeds[0].color);
-    assert.deepStrictEqual(colors, [0x0077be, 0x77dd77, 0xed4245, 0xf39c12, 0xc3a6ff, 0xc3a6ff]);
+    assert.deepStrictEqual(colors, [0x0077be, 0x77dd77, 0xed4245, 0xf39c12, 0x00ffff, 0x00ffff]);
+    const boss = buildAnnouncementPayload({ guild_id: 'G', channel_id: 'BOSS1', kind: 'reminder', message: 'boss' }, 1);
+    const reset = buildAnnouncementPayload({ guild_id: 'G', channel_id: 'RESET1', kind: 'reminder', message: 'reset' }, 1);
+    assert.strictEqual(boss.embeds[0].color, 0x0077be);
+    assert.strictEqual(reset.embeds[0].color, 0xc3a6ff);
   });
   store.reminders = []; freeze('2026-11-09T02:00:20Z');
   await t('a missed one-time reminder is deactivated by cron instead of lingering', async () => {
