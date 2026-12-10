@@ -146,6 +146,28 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(store.reminders[0].role_id, 'R1');
     assert.strictEqual(store.reminders[0].timezone, 'UTC');
   });
+  await t('/reminder add displays @everyone exactly once in confirmation', async () => {
+    const res = mockRes();
+    await interactions(signed(cmd('add', [
+      { name: 'weekday', type: 3, value: '1' }, { name: 'time', type: 3, value: '07:00' },
+      { name: 'channel', type: 7, value: 'C-EVERYONE' }, { name: 'message', type: 3, value: 'Weekly reset' },
+      { name: 'timezone', type: 3, value: 'UTC' }, { name: 'role', type: 8, value: 'G1' },
+    ])), res);
+    const content = JSON.parse(res.body).data.content;
+    assert.ok(content.includes('mentioning @everyone'), content);
+    assert.ok(!content.includes('@@everyone'), content);
+    assert.ok(!content.includes('<@&G1>'), content);
+    assert.strictEqual((content.match(/@/g) || []).length, 1, content);
+  });
+  await t('/reminder list displays @everyone exactly once', async () => {
+    const res = mockRes();
+    await interactions(signed(cmd('list', [])), res);
+    const data = JSON.parse(res.body).data;
+    const description = data.embeds[0].description;
+    assert.ok(description.includes('role @everyone'), description);
+    assert.ok(!description.includes('@@everyone'), description);
+    assert.ok(!description.includes('<@&G1>'), description);
+  });
   await t('invalid time rejected', async () => {
     const res = mockRes();
     await interactions(signed(cmd('add', [
