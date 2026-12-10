@@ -17,12 +17,16 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
+// Maintenance schedules and self-promotion announcements are created by commands
+// and are removed once they are done.
+const isManagedKind = (kind) => /^(maintenance|promo)/.test(String(kind || ''));
+
 // A one-time reminder is finished (sent, or missed for good). Maintenance
 // schedules are deleted from the database; regular one-time reminders are
 // only switched off. Falls back to switching off if the delete fails.
 // Returns true when the row was deleted.
 async function finishOneTime(reminder) {
-  if (String(reminder.kind || '').startsWith('maintenance')) {
+  if (isManagedKind(reminder.kind)) {
     try {
       await removeReminder(reminder.id);
       return true;
@@ -108,9 +112,9 @@ module.exports = async (req, res) => {
           Boolean(reminder.role_id) && String(reminder.role_id) === String(reminder.guild_id);
         if (reminder.role_id) mentions.push(everyone ? '@everyone' : `<@&${reminder.role_id}>`);
         if (reminder.user_id) mentions.push(`<@${reminder.user_id}>`);
-        // Maintenance announcements: the mention sits on its own line, then a blank
+        // Maintenance / promo announcements: the mention sits on its own line, then a blank
         // line before the text. Other reminders keep "mention text" on one line.
-        const separator = String(reminder.kind || '').startsWith('maintenance') ? '\n\n' : ' ';
+        const separator = isManagedKind(reminder.kind) ? '\n\n' : ' ';
         const content = mentions.length ? `${mentions.join(' ')}${separator}${base}` : base;
 
         await sendChannelMessage(reminder.channel_id, {

@@ -192,11 +192,11 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await call(cmd('help', [], stranger));
     const e = out.data.embeds[0];
     const text = JSON.stringify(e);
-    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update', '/force_maintenance_update']) {
+    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update', '/force_maintenance_update', '/self_promote_live', '/self_promote_content']) {
       assert.ok(text.includes(c), c);
     }
     assert.ok(e.fields.every((f) => f.value.length <= 1024 && f.name.length <= 256));
-    assert.ok(text.length < 6000);
+    assert.ok(text.length < 6000, String(text.length));
   });
   await t('/reminder list works for a normal member', async () => {
     const out = await call(cmd('list', [], stranger));
@@ -214,7 +214,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(out.data.content.includes('permission'));
   });
   await t('normal member cannot use the maintenance commands', async () => {
-    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_update']) {
+    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_update', 'self_promote_live', 'self_promote_content']) {
       const out = await call(mc(name, stranger));
       assert.strictEqual(out.type, 4, name);
       assert.ok(out.data.content.includes('permission'), name);
@@ -858,6 +858,69 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
       assert.ok(JSON.parse(res.body).data.content.includes('permission'), n);
     }
     assert.strictEqual(store.reminders[0].reminder_time, '10:00');
+  });
+  store.reminders = []; freeze('2026-11-09T02:00:20Z');
+  // ---- /self_promote_live and /self_promote_content ----
+  const promote = require('../lib/promote');
+  const sopt = (name, value, type = 3) => ({ name, type, value });
+  const YT = 'https://www.youtube.com/watch?v=abc123';
+  await t('promo text: live and content, default and custom wording, url validation', async () => {
+    assert.strictEqual(promote.buildPromoMessage('live', { name: 'Cavalitionzs', url: YT }).message, `🔴 **Cavalitionzs** is live over at ${YT}`);
+    assert.strictEqual(promote.buildPromoMessage('live', { name: 'Cavalitionzs', url: YT, message: 'is streaming   now at' }).message, `🔴 **Cavalitionzs** is streaming now at ${YT}`);
+    assert.strictEqual(promote.buildPromoMessage('content', { name: 'Cavalitionzs', title: 'My New Video', url: YT }).message, `🎬 **Cavalitionzs** just uploaded **My New Video** ${YT}`);
+    assert.ok(promote.buildPromoMessage('content', { name: 'C', url: YT }).error.includes('title'));
+    for (const bad of ['youtube.com/watch?v=1', 'ftp://x.com/a', 'https://localhost/x', 'https://a b.com', 'javascript:alert(1)', '']) {
+      assert.ok(promote.buildPromoMessage('live', { name: 'C', url: bad }).error, bad);
+    }
+    assert.ok(promote.buildPromoMessage('live', { name: 'C', url: YT, message: 'x'.repeat(2000) }).error.includes('too long'));
+  });
+  await t('/self_promote_live: posted at the next minute (12:00 -> 12:01) with @everyone, then deleted', async () => {
+    freeze('2026-12-10T05:00:20Z'); store.reminders = []; sentMessages.length = 0;
+    const out = await run(mcmd('self_promote_live', [sopt('name', 'Cavalitionzs'), sopt('url', YT)]));
+    assert.ok(out.data.content.includes('2026-12-10 05:01 UTC') && out.data.content.includes('@everyone'), out.data.content);
+    assert.deepStrictEqual(out.data.allowed_mentions, { parse: [] });
+    assert.strictEqual(store.reminders.length, 1);
+    const r = store.reminders[0];
+    assert.strictEqual(r.kind, 'promo_live'); assert.strictEqual(r.role_id, 'G1'); assert.strictEqual(r.channel_id, ANN_CHANNEL);
+    assert.strictEqual(r.run_date, '2026-12-10'); assert.strictEqual(r.reminder_time, '05:01'); assert.strictEqual(r.timezone, 'UTC'); assert.strictEqual(r.weekday, 4);
+    freeze('2026-12-10T05:00:50Z'); assert.deepStrictEqual((await runCron()).sent, []); // not yet
+    freeze('2026-12-10T05:01:05Z'); const body = await runCron();
+    assert.deepStrictEqual(body.sent, [r.id]); assert.deepStrictEqual(body.deleted, [r.id]);
+    const m = sentMessages[0];
+    assert.ok(m.url.endsWith(`/channels/${ANN_CHANNEL}/messages`), m.url);
+    assert.ok(m.body.content.startsWith(`@everyone\n\n🔴 **Cavalitionzs** is live over at ${YT}\n🕒`), m.body.content);
+    assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('/self_promote_content with another role and channel mentions only that role', async () => {
+    freeze('2026-12-10T05:00:20Z'); store.reminders = []; sentMessages.length = 0;
+    const out = await run(mcmd('self_promote_content', [sopt('name', 'Cavalitionzs'), sopt('title', 'Boss Guide'), sopt('url', YT), sopt('role', 'R5', 8), sopt('channel', 'C77', 7), sopt('message', 'posted a new video:')]));
+    assert.ok(out.data.content.includes('<@&R5>') && out.data.content.includes('<#C77>'), out.data.content);
+    assert.strictEqual(store.reminders[0].kind, 'promo_content');
+    freeze('2026-12-10T05:01:05Z'); await runCron();
+    const m = sentMessages[0];
+    assert.ok(m.url.endsWith('/channels/C77/messages'), m.url);
+    assert.ok(m.body.content.startsWith(`<@&R5>\n\n🎬 **Cavalitionzs** posted a new video: **Boss Guide** ${YT}`), m.body.content);
+    assert.deepStrictEqual(m.body.allowed_mentions, { parse: [], roles: ['R5'], users: [] });
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('/self_promote: bad url creates nothing; listed with 📣; can be cancelled; admin/Vice only', async () => {
+    freeze('2026-12-10T05:00:20Z'); store.reminders = [];
+    let out = await run(mcmd('self_promote_live', [sopt('name', 'C'), sopt('url', 'not a link')]));
+    assert.ok(out.data.content.includes('Invalid `url`') && store.reminders.length === 0, out.data.content);
+    await run(mcmd('self_promote_live', [sopt('name', 'C'), sopt('url', YT)]));
+    out = await run(cmd('list', []));
+    assert.ok(JSON.stringify(out).includes('📣'), JSON.stringify(out).slice(0, 300));
+    const id = Number(store.reminders[0].id);
+    out = await run(cmd('delete', [sopt('id', id, 4)]));
+    assert.strictEqual(store.reminders.length, 0);
+    const stranger = { user: { id: 'U-RANDOM' }, roles: ['x'] };
+    for (const n of ['self_promote_live', 'self_promote_content']) {
+      const res = mockRes();
+      await interactions(signed({ ...mcmd(n, [sopt('name', 'C'), sopt('url', YT), sopt('title', 'T')]), member: stranger }), res);
+      assert.ok(JSON.parse(res.body).data.content.includes('permission'), n);
+    }
+    assert.strictEqual(store.reminders.length, 0);
   });
   store.reminders = []; freeze('2026-11-09T02:00:20Z');
   await t('a missed one-time reminder is deactivated by cron instead of lingering', async () => {

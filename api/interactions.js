@@ -25,6 +25,7 @@ const { resolveRecurrence } = require('../lib/schedule');
 const { runInBackground } = require('../lib/background');
 const { canUse, DENIED_MESSAGE } = require('../lib/permissions');
 const { buildHelpEmbed } = require('../lib/help');
+const { buildPromoMessage } = require('../lib/promote');
 
 const EPHEMERAL = 64; // MessageFlags.Ephemeral
 const DAY_NAMES = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -113,7 +114,7 @@ async function handleReminder(interaction) {
 
     const lines = rows.map(
       (r) =>
-        `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
+        `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : String(r.kind || '').startsWith('promo') ? ' 📣' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone} · <#${r.channel_id}>` +
         `${r.role_id ? ` · role <@&${r.role_id}>` : ''}` +
         `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
     );
@@ -448,6 +449,51 @@ async function handleForceMaintenanceScheduleUpdate(interaction) {
   );
 }
 
+// /self_promote_live and /self_promote_content: announce a livestream or a new
+// video/post. Stored as a one-time reminder for the next full minute (UTC), so the
+// cron job posts it about a minute after the command, then deletes it.
+async function handleSelfPromote(interaction, type) {
+  if (!interaction.guild_id) {
+    return reply('This command can only be used in a server.');
+  }
+  const guildId = interaction.guild_id;
+  const opts = optionsMap(interaction.data.options);
+  const built = buildPromoMessage(type, opts);
+  if (built.error) return reply(built.error);
+
+  const channelId = opts.channel || getAnnouncementChannelId();
+  const roleId = opts.role || guildId; // the @everyone role has the same id as the server
+  const at = momentNextMinute();
+  const recurrence = resolveRecurrence(undefined, at.date, at.time, 'UTC');
+  if (recurrence.error) return reply(recurrence.error);
+
+  const inserted = await addReminder({
+    guild_id: guildId,
+    channel_id: channelId,
+    user_id: null,
+    role_id: roleId,
+    message: built.message,
+    weekday: recurrence.weekday,
+    run_date: recurrence.run_date,
+    time: at.time,
+    timezone: 'UTC',
+    kind: `promo_${type}`,
+  });
+  const who = roleId === guildId ? '@everyone' : `<@&${roleId}>`;
+  return {
+    type: 4,
+    data: {
+      flags: EPHEMERAL,
+      content:
+        `📣 Announcement **#${inserted[0].id}** will be posted in <#${channelId}> at **${at.date} ${at.time} UTC** ` +
+        `(about a minute from now), mentioning ${who}.\n` +
+        `Preview:\n> ${built.message}\n` +
+        `Cancel it before then with \`/reminder delete id:${inserted[0].id}\`.`,
+      allowed_mentions: { parse: [] },
+    },
+  };
+}
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     res.statusCode = 405;
@@ -513,6 +559,10 @@ module.exports = async (req, res) => {
       interaction.data.name === 'force_maintenance_update'
     ) {
       payload = await handleForceMaintenanceScheduleUpdate(interaction);
+    } else if (interaction.type === 2 && interaction.data && interaction.data.name === 'self_promote_live') {
+      payload = await handleSelfPromote(interaction, 'live');
+    } else if (interaction.type === 2 && interaction.data && interaction.data.name === 'self_promote_content') {
+      payload = await handleSelfPromote(interaction, 'content');
     } else {
       payload = reply('Unsupported interaction.');
     }
