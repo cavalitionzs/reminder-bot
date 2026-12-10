@@ -31,10 +31,13 @@ require.cache[dbPath] = {
       return n - store.reminders.length;
     },
     getReminder: async (id, g) => store.reminders.filter((r) => r.id === String(id) && r.guild_id === g).map((r) => ({ ...r })),
-    updateMaintenanceTime: async (id, g, time) => {
+    updateMaintenanceTime: async (id, g, time, { run_date = null, weekday = null } = {}) => {
       const r = store.reminders.find((x) => x.id === String(id) && x.guild_id === g && x.kind === 'maintenance' && x.is_active !== false);
       if (!r) return 0;
-      r.reminder_time = time; r.timezone = 'UTC'; r.last_sent_date = null; return 1;
+      r.reminder_time = time; r.timezone = 'UTC'; r.last_sent_date = null;
+      if (run_date) r.run_date = run_date;
+      if (weekday) r.weekday = weekday;
+      return 1;
     },
     removeReminder: async (id) => {
       const n = store.reminders.length;
@@ -175,7 +178,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await call(cmd('help', [], stranger));
     const e = out.data.embeds[0];
     const text = JSON.stringify(e);
-    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update']) {
+    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update', '/force_maintenance_schedule_update']) {
       assert.ok(text.includes(c), c);
     }
     assert.ok(e.fields.every((f) => f.value.length <= 1024 && f.name.length <= 256));
@@ -197,7 +200,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(out.data.content.includes('permission'));
   });
   await t('normal member cannot use the maintenance commands', async () => {
-    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update']) {
+    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_schedule_update']) {
       const out = await call(mc(name, stranger));
       assert.strictEqual(out.type, 4, name);
       assert.ok(out.data.content.includes('permission'), name);
@@ -404,7 +407,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     // reminder 2: at the end of the maintenance
     assert.strictEqual(fin.run_date, '2026-11-19'); assert.strictEqual(fin.reminder_time, '09:00'); assert.strictEqual(fin.weekday, 4);
     assert.ok(fin.message.startsWith('✅ **Maintenance complete** — [Maintenance] Version 1.2 Update Notice'), fin.message);
-    assert.ok(fin.message.includes('2026-11-19 01:00 - 09:00 UTC'));
+    assert.ok(fin.message.includes('The maintenance has ended.') && !fin.message.includes('01:00'), fin.message);
     assert.ok(fin.message.includes('✦ Maintenance Compensation\n- 300 Diamonds'));
     assert.ok(!fin.message.includes('Maintenance Details'));
     // reminder 1: next minute after "now" (frozen 2026-11-18 04:00:00 -> 04:01)
@@ -448,7 +451,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.deepStrictEqual(body.sent, [infoId]);
     const m = sentMessages[0];
     assert.ok(m.url.endsWith(`/channels/${ANN_CHANNEL}/messages`), m.url);
-    assert.ok(m.body.content.startsWith('@everyone 📢 **[Maintenance] Version 1.2 Update Notice**'), m.body.content);
+    assert.ok(m.body.content.startsWith('@everyone\n\n📢 **[Maintenance] Version 1.2 Update Notice**'), m.body.content);
     assert.ok(m.body.content.length <= 2000);
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
     assert.deepStrictEqual(body.deleted, [infoId]);
@@ -464,7 +467,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const body = await runCron();
     assert.deepStrictEqual(body.sent, [finId]);
     const m = sentMessages[0];
-    assert.ok(m.body.content.startsWith('@everyone ✅ **Maintenance complete** — [Maintenance] Version 1.2 Update Notice'), m.body.content);
+    assert.ok(m.body.content.startsWith('@everyone\n\n✅ **Maintenance complete** — [Maintenance] Version 1.2 Update Notice'), m.body.content);
     assert.ok(m.body.content.includes('has ended'));
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
     assert.deepStrictEqual(body.deleted, [finId]);
@@ -482,7 +485,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   await t('buildFinishAnnouncement without a compensation section is just header + window', async () => {
     const item = { ...makeItem('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 01:00 - 09:00 (UTC)</p>') };
     const msg = realMaint.buildFinishAnnouncement(item);
-    assert.ok(msg.startsWith('✅ **Maintenance complete**') && msg.includes('01:00 - 09:00 UTC') && !msg.includes('Compensation'), msg);
+    assert.ok(msg.startsWith('✅ **Maintenance complete**') && msg.includes('has ended') && !msg.includes('Compensation'), msg);
     assert.deepStrictEqual(realMaint.momentNextMinute(Date.UTC(2026, 10, 18, 23, 59, 30)), { date: '2026-11-19', time: '00:00' });
   });
   await t('/maintenance_schedule_update on the info announcement is refused with an explanation', async () => {
@@ -607,7 +610,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     freeze('2026-11-19T09:00:10Z'); // Thursday
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
-    assert.ok(sentMessages[0].body.content.startsWith('<@&R9> '));
+    assert.ok(sentMessages[0].body.content.startsWith('<@&R9>\n\n🔧 Maintenance schedule reminder'), sentMessages[0].body.content);
   });
 
   console.log('Daily recurrence');
@@ -760,6 +763,89 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 90 }, { name: 'time', type: 3, value: '11:00' }]));
     assert.ok(out.data.content.includes('already sent'), out.data.content);
   });
+  // ---- postponed (date) and ended early (force) ----
+  const upd = (opts) => run(mcmd('maintenance_schedule_update', opts));
+  const frc = (opts = []) => run(mcmd('force_maintenance_schedule_update', opts));
+  const pend = (id, extra = {}) => maintRow(String(id), { run_date: '2026-12-09', reminder_time: '10:00', weekday: 3, ...extra });
+  await t('update: postponed to the next day (date only) keeps the time, fixes the weekday', async () => {
+    freeze('2026-12-08T04:00:00Z'); store.reminders = [pend(301)];
+    const out = await upd([{ name: 'id', type: 4, value: 301 }, { name: 'date', type: 3, value: '2026-12-10' }]);
+    assert.ok(out.data.content.includes('Thursday 2026-12-10 (one-time) 10:00 UTC') && out.data.content.includes('was 2026-12-09 10:00'), out.data.content);
+    assert.strictEqual(store.reminders[0].run_date, '2026-12-10'); assert.strictEqual(store.reminders[0].reminder_time, '10:00');
+    assert.strictEqual(store.reminders[0].weekday, 4);
+  });
+  await t('update: the postponed schedule fires on the NEW day only', async () => {
+    sentMessages.length = 0;
+    freeze('2026-12-09T10:00:10Z'); assert.deepStrictEqual((await runCron()).sent, []);
+    freeze('2026-12-10T10:00:10Z'); const body = await runCron();
+    assert.deepStrictEqual(body.sent, ['301']); assert.deepStrictEqual(body.deleted, ['301']);
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('update: date and time together ("10 December 2026" + 11:00)', async () => {
+    freeze('2026-12-08T04:00:00Z'); store.reminders = [pend(302)];
+    const out = await upd([{ name: 'id', type: 4, value: 302 }, { name: 'date', type: 3, value: '10 December 2026' }, { name: 'time', type: 3, value: '11:00' }]);
+    assert.ok(out.data.content.includes('Thursday 2026-12-10 (one-time) 11:00 UTC'), out.data.content);
+    assert.strictEqual(store.reminders[0].run_date, '2026-12-10'); assert.strictEqual(store.reminders[0].reminder_time, '11:00');
+  });
+  await t('update: needs a date or a time; a past date, a bad date and a repeating schedule are refused', async () => {
+    freeze('2026-12-08T04:00:00Z'); store.reminders = [pend(303)];
+    let out = await upd([{ name: 'id', type: 4, value: 303 }]);
+    assert.ok(out.data.content.includes('Give a new'), out.data.content);
+    out = await upd([{ name: 'id', type: 4, value: 303 }, { name: 'date', type: 3, value: '2026-12-01' }]);
+    assert.ok(out.data.content.includes('already passed'), out.data.content);
+    out = await upd([{ name: 'id', type: 4, value: 303 }, { name: 'date', type: 3, value: 'tomorrow' }]);
+    assert.ok(out.data.content.includes('Invalid date'), out.data.content);
+    assert.strictEqual(store.reminders[0].run_date, '2026-12-09');
+    store.reminders = [pend(304, { run_date: null, weekday: null })];
+    out = await upd([{ name: 'id', type: 4, value: 304 }, { name: 'date', type: 3, value: '2026-12-10' }]);
+    assert.ok(out.data.content.includes('repeats'), out.data.content);
+  });
+  await t('force: the finished message moves to now + 1 minute (09:30 -> 09:31), is sent, then deleted', async () => {
+    freeze('2026-12-09T09:30:20Z'); store.reminders = [pend(310)]; sentMessages.length = 0;
+    const out = await frc([{ name: 'id', type: 4, value: 310 }]);
+    assert.ok(out.data.content.includes('2026-12-09 10:00 UTC → **2026-12-09 09:31 UTC**'), out.data.content);
+    assert.strictEqual(store.reminders[0].run_date, '2026-12-09'); assert.strictEqual(store.reminders[0].reminder_time, '09:31');
+    freeze('2026-12-09T09:30:40Z'); assert.deepStrictEqual((await runCron()).sent, []); // not yet
+    freeze('2026-12-09T09:31:05Z'); const body = await runCron();
+    assert.deepStrictEqual(body.sent, ['310']); assert.deepStrictEqual(body.deleted, ['310']);
+    assert.strictEqual(store.reminders.length, 0);
+  });
+  await t('force: works across midnight and without id when exactly one schedule is pending', async () => {
+    freeze('2026-12-09T23:59:30Z'); store.reminders = [pend(311, { run_date: '2026-12-10', reminder_time: '10:00', weekday: 4 })];
+    const out = await frc();
+    assert.ok(out.data.content.includes('**2026-12-10 00:00 UTC**'), out.data.content);
+    assert.strictEqual(store.reminders[0].run_date, '2026-12-10'); assert.strictEqual(store.reminders[0].reminder_time, '00:00');
+    assert.strictEqual(store.reminders[0].weekday, 4);
+  });
+  await t('force: no id with none / several pending, unknown id, regular reminder, info, repeating', async () => {
+    freeze('2026-12-09T09:30:20Z'); store.reminders = [];
+    let out = await frc(); assert.ok(out.data.content.includes('no pending'), out.data.content);
+    store.reminders = [pend(320), pend(321, { reminder_time: '11:00' })];
+    out = await frc(); assert.ok(out.data.content.includes('several') && out.data.content.includes('#320') && out.data.content.includes('#321'), out.data.content);
+    assert.strictEqual(store.reminders[0].reminder_time, '10:00'); // nothing changed
+    out = await frc([{ name: 'id', type: 4, value: 999 }]); assert.ok(out.data.content.includes('was not found'), out.data.content);
+    store.reminders = [pend(322, { kind: 'reminder' }), pend(323, { kind: 'maintenance_info' }), pend(324, { run_date: null, weekday: null })];
+    out = await frc([{ name: 'id', type: 4, value: 322 }]); assert.ok(out.data.content.includes('regular reminder'), out.data.content);
+    out = await frc([{ name: 'id', type: 4, value: 323 }]); assert.ok(out.data.content.includes('new schedule'), out.data.content);
+    out = await frc([{ name: 'id', type: 4, value: 324 }]); assert.ok(out.data.content.includes("can't be forced"), out.data.content);
+  });
+  await t('force: a schedule that is already due is left alone', async () => {
+    freeze('2026-12-09T09:30:20Z'); store.reminders = [pend(330, { reminder_time: '09:31' })];
+    const out = await frc([{ name: 'id', type: 4, value: 330 }]);
+    assert.ok(out.data.content.includes('Nothing was changed'), out.data.content);
+    assert.strictEqual(store.reminders[0].reminder_time, '09:31');
+  });
+  await t('force/update are only for Admin / Vice', async () => {
+    store.reminders = [pend(340)];
+    const stranger = { user: { id: 'U-RANDOM' }, roles: ['x'] };
+    for (const n of ['force_maintenance_schedule_update', 'maintenance_schedule_update']) {
+      const res = mockRes();
+      await interactions(signed({ ...mcmd(n, [{ name: 'id', type: 4, value: 340 }, { name: 'time', type: 3, value: '09:31' }]), member: stranger }), res);
+      assert.ok(JSON.parse(res.body).data.content.includes('permission'), n);
+    }
+    assert.strictEqual(store.reminders[0].reminder_time, '10:00');
+  });
+  store.reminders = []; freeze('2026-11-09T02:00:20Z');
   await t('a missed one-time reminder is deactivated by cron instead of lingering', async () => {
     store.reminders = [{ id: '70', guild_id: 'G1', channel_id: 'C1', user_id: null, role_id: null, message: 'm', weekday: 4,
       run_date: '2026-11-19', reminder_time: '09:00', timezone: 'UTC', kind: 'reminder', is_active: true, last_sent_date: null }];
@@ -789,7 +875,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     freeze('2026-11-18T04:17:10Z');
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
-    assert.ok(sentMessages[0].body.content.startsWith(`<@${ADMIN_ID}> Testing`), sentMessages[0].body.content);
+    assert.ok(sentMessages[0].body.content.startsWith(`<@${ADMIN_ID}>\n\nTesting`), sentMessages[0].body.content);
     assert.strictEqual(store.reminders.length, 0);
   });
   await t('/reminder add also works with a date and no weekday', async () => {

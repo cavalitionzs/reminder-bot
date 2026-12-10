@@ -108,7 +108,10 @@ module.exports = async (req, res) => {
           Boolean(reminder.role_id) && String(reminder.role_id) === String(reminder.guild_id);
         if (reminder.role_id) mentions.push(everyone ? '@everyone' : `<@&${reminder.role_id}>`);
         if (reminder.user_id) mentions.push(`<@${reminder.user_id}>`);
-        const content = mentions.length ? `${mentions.join(' ')} ${base}` : base;
+        // Maintenance announcements: the mention sits on its own line, then a blank
+        // line before the text. Other reminders keep "mention text" on one line.
+        const separator = String(reminder.kind || '').startsWith('maintenance') ? '\n\n' : ' ';
+        const content = mentions.length ? `${mentions.join(' ')}${separator}${base}` : base;
 
         await sendChannelMessage(reminder.channel_id, {
           content,

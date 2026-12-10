@@ -180,14 +180,14 @@ async function createMaintenanceReminder(interaction) {
   }
 
   const channelId = getAnnouncementChannelId();
-  const sameDay = (await listReminders(guildId)).filter(
-    (r) =>
-      r.kind === 'maintenance' &&
-      String(r.channel_id) === String(channelId) &&
-      String(r.run_date || '').slice(0, 10) === date,
+  const pendingHere = (await listReminders(guildId)).filter(
+    (r) => r.kind === 'maintenance' && String(r.channel_id) === String(channelId),
   );
-  const duplicate = sameDay.find(
-    (r) => String(r.reminder_time).slice(0, 5) === time && r.timezone === 'UTC',
+  const duplicate = pendingHere.find(
+    (r) =>
+      String(r.run_date || '').slice(0, 10) === date &&
+      String(r.reminder_time).slice(0, 5) === time &&
+      r.timezone === 'UTC',
   );
   if (duplicate) {
     return (
@@ -240,15 +240,17 @@ async function createMaintenanceReminder(interaction) {
   }
 
   const preview = infoMessage.slice(0, 300).replace(/\n/g, '\n> ');
-  const others = sameDay.map((r) => `**#${r.id}** (${String(r.reminder_time).slice(0, 5)} UTC)`);
+  const others = pendingHere.map(
+    (r) => `**#${r.id}** (${String(r.run_date || '').slice(0, 10)} ${String(r.reminder_time).slice(0, 5)} UTC)`,
+  );
   return (
     `✅ Maintenance found and scheduled in <#${channelId}> (mentioning @everyone):\n` +
     `${infoNote}\n` +
     `✅ Reminder 2 (maintenance finished) **#${finish[0].id}**: **${dayLabel(recurrence)} ${time} UTC**.\n` +
     `└ ${source}\n` +
     (others.length
-      ? `⚠️ This channel already has a maintenance reminder on the same day: ${others.join(', ')}. ` +
-        'Delete the outdated one with `/reminder delete`.\n'
+      ? `⚠️ This channel already has a maintenance reminder: ${others.join(', ')}. ` +
+        'If the schedule changed, update it with `/maintenance_schedule_update`, or delete the outdated one with `/reminder delete`.\n'
       : '') +
     'Both are deleted automatically after they are sent.\n' +
     `Preview of reminder 1:\n> ${preview}${infoMessage.length > 300 ? '…' : ''}`
@@ -322,53 +324,127 @@ async function handleMaintenanceSchedule(interaction) {
   );
 }
 
+// Loads a maintenance "finished" schedule or explains why it cannot be used.
+async function loadMaintenanceSchedule(id, guildId) {
+  const existing = (await getReminder(id, guildId))[0];
+  if (!existing) return { error: `Maintenance schedule **#${id}** was not found in this server.` };
+  if (existing.kind === 'maintenance_info') {
+    return { error: `**#${id}** is the "new schedule" announcement, which is sent within a minute. Only the "maintenance finished" schedule can be changed.` };
+  }
+  if (existing.kind !== 'maintenance') {
+    return { error: `**#${id}** is a regular reminder, not a maintenance schedule. Create one with \`/maintenance_schedule\`.` };
+  }
+  if (existing.run_date && existing.is_active === false) {
+    return {
+      error:
+        `Maintenance schedule **#${id}** is one-time and was already sent or has passed, so it can't be changed. ` +
+        'Create a new one with `/maintenance_schedule`.',
+    };
+  }
+  return { existing };
+}
+
+// /maintenance_schedule_update: the estimate changed. Give a new `date`
+// (postponed to another day), a new `time`, or both.
 async function handleMaintenanceScheduleUpdate(interaction) {
   if (!interaction.guild_id) {
     return reply('This command can only be used in a server.');
   }
   const opts = optionsMap(interaction.data.options);
   const id = opts.id;
-
-  const time = parseUtcTime(opts.time);
-  if (!time) {
-    return reply('Invalid time. Use 24-hour UTC HH:mm, e.g. 09:00 or 09:00 UTC.');
+  const hasDate = opts.date !== undefined && String(opts.date).trim() !== '';
+  const hasTime = opts.time !== undefined && String(opts.time).trim() !== '';
+  if (!hasDate && !hasTime) {
+    return reply('Give a new `date`, a new `time`, or both. Example: `date:2026-12-10` (postponed to the next day).');
   }
 
-  const rows = await getReminder(id, interaction.guild_id);
-  const existing = rows[0];
-  if (!existing) {
-    return reply(`Maintenance schedule **#${id}** was not found in this server.`);
-  }
-  if (existing.kind === 'maintenance_info') {
-    return reply(`**#${id}** is the "new schedule" announcement, which is sent within a minute. Only the "maintenance finished" schedule can be updated.`);
-  }
-  if (existing.kind !== 'maintenance') {
-    return reply(
-      `**#${id}** is a regular reminder, not a maintenance schedule. Create one with \`/maintenance_schedule\`.`,
-    );
-  }
-
-  if (existing.run_date) {
-    if (existing.is_active === false) {
-      return reply(
-        `Maintenance schedule **#${id}** is one-time and was already sent or has passed, so it can't be changed. ` +
-          'Create a new one with `/maintenance_schedule`.',
-      );
-    }
-    const [hour, minute] = time.split(':').map(Number);
-    const moment = DateTime.fromISO(String(existing.run_date).slice(0, 10), { zone: 'UTC' }).set({ hour, minute });
-    if (moment <= DateTime.utc()) {
-      return reply(`${String(existing.run_date).slice(0, 10)} ${time} UTC has already passed. Choose a later time.`);
+  let time = null;
+  if (hasTime) {
+    time = parseUtcTime(opts.time);
+    if (!time) {
+      return reply('Invalid time. Use 24-hour UTC HH:mm, e.g. 09:00 or 09:00 UTC.');
     }
   }
 
-  const updated = await updateMaintenanceTime(id, interaction.guild_id, time);
+  const loaded = await loadMaintenanceSchedule(id, interaction.guild_id);
+  if (loaded.error) return reply(loaded.error);
+  const { existing } = loaded;
+  const oldDate = existing.run_date ? String(existing.run_date).slice(0, 10) : null;
+  const oldTime = String(existing.reminder_time).slice(0, 5);
+
+  let recurrence = existing; // for the label in the answer
+  let changes = {};
+  if (oldDate) {
+    // One-time schedule: the new moment (date and/or time, UTC) must be in the future.
+    const newDate = hasDate ? opts.date : oldDate;
+    const newTime = time || oldTime;
+    recurrence = resolveRecurrence(undefined, newDate, newTime, 'UTC');
+    if (recurrence.error) return reply(recurrence.error);
+    changes = { run_date: recurrence.run_date, weekday: recurrence.weekday };
+    time = newTime;
+  } else if (hasDate) {
+    return reply(`Maintenance schedule **#${id}** repeats, so it has no date. Only a time can be changed.`);
+  }
+
+  const updated = await updateMaintenanceTime(id, interaction.guild_id, time, changes);
   if (!updated) {
     return reply(`Maintenance schedule **#${id}** was not found in this server.`);
   }
+  const was = `${oldDate && changes.run_date && changes.run_date !== oldDate ? `${oldDate} ` : ''}${oldTime}`;
   return reply(
-    `Maintenance schedule **#${id}** updated: **${dayLabel(existing)} ${time} UTC** ` +
-      `(was ${existing.reminder_time} ${existing.timezone}).`,
+    `Maintenance schedule **#${id}** updated: **${dayLabel(recurrence)} ${time} UTC** (was ${was} ${existing.timezone}).`,
+  );
+}
+
+// /force_maintenance_schedule_update: the maintenance ended earlier than
+// estimated. Move the "maintenance finished" message to the next minute.
+async function handleForceMaintenanceScheduleUpdate(interaction) {
+  if (!interaction.guild_id) {
+    return reply('This command can only be used in a server.');
+  }
+  const guildId = interaction.guild_id;
+  const opts = optionsMap(interaction.data.options);
+
+  let existing;
+  if (opts.id !== undefined && opts.id !== null) {
+    const loaded = await loadMaintenanceSchedule(opts.id, guildId);
+    if (loaded.error) return reply(loaded.error);
+    existing = loaded.existing;
+  } else {
+    const pending = (await listReminders(guildId)).filter((r) => r.kind === 'maintenance' && r.run_date);
+    if (pending.length === 0) return reply('There is no pending maintenance schedule to end early.');
+    if (pending.length > 1) {
+      const lines = pending.map(
+        (r) => `• **#${r.id}** ${String(r.run_date).slice(0, 10)} ${String(r.reminder_time).slice(0, 5)} UTC`,
+      );
+      return reply(`There are several pending maintenance schedules. Run the command again with \`id\`:\n${lines.join('\n')}`);
+    }
+    existing = pending[0];
+  }
+  if (!existing.run_date) {
+    return reply(`Maintenance schedule **#${existing.id}** repeats, so it can't be forced. Only one-time schedules can.`);
+  }
+
+  const oldDate = String(existing.run_date).slice(0, 10);
+  const oldTime = String(existing.reminder_time).slice(0, 5);
+  const now = momentNextMinute(); // "now" + 1 minute, UTC
+  if (`${oldDate} ${oldTime}` <= `${now.date} ${now.time}`) {
+    return reply(
+      `Maintenance schedule **#${existing.id}** is already due at ${oldDate} ${oldTime} UTC, ` +
+        'so it is sent within a minute anyway. Nothing was changed.',
+    );
+  }
+  const recurrence = resolveRecurrence(undefined, now.date, now.time, 'UTC');
+  if (recurrence.error) return reply(recurrence.error);
+
+  const updated = await updateMaintenanceTime(existing.id, guildId, now.time, {
+    run_date: recurrence.run_date,
+    weekday: recurrence.weekday,
+  });
+  if (!updated) return reply(`Maintenance schedule **#${existing.id}** was not found in this server.`);
+  return reply(
+    `⚡ Maintenance schedule **#${existing.id}** moved forward: ${oldDate} ${oldTime} UTC → **${now.date} ${now.time} UTC**.\n` +
+      'The "maintenance finished" message is sent within about a minute, then the schedule is deleted.',
   );
 }
 
@@ -431,6 +507,12 @@ module.exports = async (req, res) => {
       interaction.data.name === 'maintenance_schedule_update'
     ) {
       payload = await handleMaintenanceScheduleUpdate(interaction);
+    } else if (
+      interaction.type === 2 &&
+      interaction.data &&
+      interaction.data.name === 'force_maintenance_schedule_update'
+    ) {
+      payload = await handleForceMaintenanceScheduleUpdate(interaction);
     } else {
       payload = reply('Unsupported interaction.');
     }
