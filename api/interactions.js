@@ -14,7 +14,7 @@ const {
 const {
   findSchedule,
   parseUtcTime,
-  getAnnouncementChannelId,
+  ANNOUNCEMENT_CHANNEL_ID,
   momentFromItem,
   describeWindow,
   buildInfoAnnouncement,
@@ -180,7 +180,8 @@ async function createMaintenanceReminder(interaction) {
     return `Found: ${source}\nNothing was scheduled: ${recurrence.error}`;
   }
 
-  const channelId = getAnnouncementChannelId();
+  const channelId = ANNOUNCEMENT_CHANNEL_ID;
+  if (!channelId) return 'Set ANNOUNCEMENT_CHANNEL_ID in the environment before using /find_schedule.';
   const pendingHere = (await listReminders(guildId)).filter(
     (r) => r.kind === 'maintenance' && String(r.channel_id) === String(channelId),
   );
@@ -461,7 +462,8 @@ async function handleSelfPromote(interaction, type) {
   const built = buildPromoMessage(type, opts);
   if (built.error) return reply(built.error);
 
-  const channelId = opts.channel || getAnnouncementChannelId();
+  const channelId = opts.channel || ANNOUNCEMENT_CHANNEL_ID;
+  if (!channelId) return reply('Set ANNOUNCEMENT_CHANNEL_ID in the environment or select a channel with the `channel` option.');
   const roleId = opts.role || guildId; // the @everyone role has the same id as the server
   const at = momentNextMinute();
   const recurrence = resolveRecurrence(undefined, at.date, at.time, 'UTC');

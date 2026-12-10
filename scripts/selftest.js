@@ -12,6 +12,7 @@ const pubHex = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).t
 process.env.DISCORD_PUBLIC_KEY = pubHex;
 process.env.CRON_SECRET = 'test-secret';
 process.env.DISCORD_TOKEN = 'fake-token';
+process.env.ANNOUNCEMENT_CHANNEL_ID = 'ACI1';
 
 // ---- In-memory fake of lib/db.js ----
 const store = { reminders: [], nextId: 1 };
@@ -214,7 +215,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(out.data.content.includes('permission'));
   });
   await t('normal member cannot use the maintenance commands', async () => {
-    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_update', 'self_promote_live', 'self_promote_content']) {
+    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_update']) {
       const out = await call(mc(name, stranger));
       assert.strictEqual(out.type, 4, name);
       assert.ok(out.data.content.includes('permission'), name);
@@ -299,9 +300,11 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.deepStrictEqual(JSON.parse(res.body).sent, ['1']);
     const m = sentMessages[0];
     assert.ok(m.url.endsWith('/channels/C1/messages'));
-    assert.ok(m.body.content.startsWith('<@&R1> '));
+    assert.strictEqual(m.body.content, '<@&R1>'); // mention alone, text goes in the embed
     const expected = Date.parse('2026-11-09T02:00:00Z') / 1000;
-    assert.ok(m.body.content.includes(`<t:${expected}:F>`), m.body.content);
+    const e = m.body.embeds[0];
+    assert.strictEqual(e.description, `Don't forget the raid!\n🕒 <t:${expected}:F> (<t:${expected}:R>)`, e.description);
+    assert.strictEqual(e.color, 0xc3a6ff); // /reminder add: light purple
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: [], roles: ['R1'], users: [] });
   });
   await t('second call in same window does NOT send again', async () => {
@@ -355,7 +358,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(realMaint.parseUtcTime('abc'), null);
   });
   // ---- /find_schedule: read the notice, then create the @everyone reminder ----
-  const ANN_CHANNEL = '1567911844172136478';
+  const ANN_CHANNEL = 'ACI1';
   const article = '<p>Hello Travelers,</p><p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 01:00 - 09:00 (UTC) (8 hours)</p>'
     + '<p>✦ Maintenance Details</p><p>- Bug fixes</p><p>✦ Maintenance Compensation</p><p>- 300 Diamonds</p>';
   const makeItem = (html = article, status = 'upcoming') => {
@@ -465,8 +468,10 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.deepStrictEqual(body.sent, [infoId]);
     const m = sentMessages[0];
     assert.ok(m.url.endsWith(`/channels/${ANN_CHANNEL}/messages`), m.url);
-    assert.ok(m.body.content.startsWith('@everyone\n\n📢 **[Maintenance] Version 1.2 Update Notice**'), m.body.content);
-    assert.ok(m.body.content.length <= 2000);
+    assert.strictEqual(m.body.content, '@everyone');
+    assert.ok(m.body.embeds[0].description.startsWith('📢 **[Maintenance] Version 1.2 Update Notice**'), m.body.embeds[0].description);
+    assert.ok(m.body.embeds[0].description.length <= 4096);
+    assert.strictEqual(m.body.embeds[0].color, 0x0077be); // upcoming: ocean blue
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
     assert.deepStrictEqual(body.deleted, [infoId]);
     assert.strictEqual(store.reminders.length, 1);
@@ -481,8 +486,10 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const body = await runCron();
     assert.deepStrictEqual(body.sent, [finId]);
     const m = sentMessages[0];
-    assert.ok(m.body.content.startsWith('@everyone\n\n✅ **Maintenance complete** — [Maintenance] Version 1.2 Update Notice'), m.body.content);
-    assert.ok(m.body.content.includes('has ended'));
+    assert.strictEqual(m.body.content, '@everyone');
+    assert.ok(m.body.embeds[0].description.startsWith('✅ **Maintenance complete** — [Maintenance] Version 1.2 Update Notice'), m.body.embeds[0].description);
+    assert.ok(m.body.embeds[0].description.includes('has ended'));
+    assert.strictEqual(m.body.embeds[0].color, 0x77dd77); // done: light green
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
     assert.deepStrictEqual(body.deleted, [finId]);
     assert.strictEqual(store.reminders.length, 0); // both schedules are gone
@@ -546,7 +553,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     ]));
     freeze('2026-11-19T09:00:10Z');
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
-    assert.ok(sentMessages[0].body.content.startsWith('@everyone hi'), sentMessages[0].body.content);
+    assert.strictEqual(sentMessages[0].body.content, '@everyone');
+    assert.ok(sentMessages[0].body.embeds[0].description.startsWith('hi\n🕒'), sentMessages[0].body.embeds[0].description);
     assert.deepStrictEqual(sentMessages[0].body.allowed_mentions.parse, ['everyone']);
   });
   await t('/find_schedule warns when a newer notice could not be read', async () => {
@@ -624,7 +632,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     freeze('2026-11-19T09:00:10Z'); // Thursday
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
-    assert.ok(sentMessages[0].body.content.startsWith('<@&R9>\n\n🔧 Maintenance schedule reminder'), sentMessages[0].body.content);
+    assert.strictEqual(sentMessages[0].body.content, '<@&R9>');
+    assert.ok(sentMessages[0].body.embeds[0].description.startsWith('🔧 Maintenance schedule reminder'), sentMessages[0].body.embeds[0].description);
   });
 
   console.log('Daily recurrence');
@@ -759,7 +768,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     freeze('2026-11-19T09:00:10Z');
     let res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
-    assert.ok(sentMessages[0].body.content.startsWith('Maintenance Update Complete!'));
+    assert.strictEqual(sentMessages[0].body.content, undefined); // no mention
+    assert.ok(sentMessages[0].body.embeds[0].description.startsWith('Maintenance Update Complete!'));
     assert.strictEqual(store.reminders.length, 0);
     freeze('2026-11-26T09:00:10Z'); // next Thursday
     res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
@@ -888,7 +898,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.deepStrictEqual(body.sent, [r.id]); assert.deepStrictEqual(body.deleted, [r.id]);
     const m = sentMessages[0];
     assert.ok(m.url.endsWith(`/channels/${ANN_CHANNEL}/messages`), m.url);
-    assert.ok(m.body.content.startsWith(`@everyone\n\n🔴 **Cavalitionzs** is live over at ${YT}\n🕒`), m.body.content);
+    assert.strictEqual(m.body.content, '@everyone');
+    assert.ok(m.body.embeds[0].description.startsWith(`🔴 **Cavalitionzs** is live over at ${YT}\n🕒`), m.body.embeds[0].description);
+    assert.strictEqual(m.body.embeds[0].color, 0xed4245); // live: red
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
     assert.strictEqual(store.reminders.length, 0);
   });
@@ -900,11 +912,13 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     freeze('2026-12-10T05:01:05Z'); await runCron();
     const m = sentMessages[0];
     assert.ok(m.url.endsWith('/channels/C77/messages'), m.url);
-    assert.ok(m.body.content.startsWith(`<@&R5>\n\n🎬 **Cavalitionzs** posted a new video: **Boss Guide** ${YT}`), m.body.content);
+    assert.strictEqual(m.body.content, '<@&R5>');
+    assert.ok(m.body.embeds[0].description.startsWith(`🎬 **Cavalitionzs** posted a new video: **Boss Guide** ${YT}`), m.body.embeds[0].description);
+    assert.strictEqual(m.body.embeds[0].color, 0xf39c12); // content: orange
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: [], roles: ['R5'], users: [] });
     assert.strictEqual(store.reminders.length, 0);
   });
-  await t('/self_promote: bad url creates nothing; listed with 📣; can be cancelled; admin/Vice only', async () => {
+  await t('/self_promote: bad url creates nothing; listed with 📣; can be cancelled; open to every member', async () => {
     freeze('2026-12-10T05:00:20Z'); store.reminders = [];
     let out = await run(mcmd('self_promote_live', [sopt('name', 'C'), sopt('url', 'not a link')]));
     assert.ok(out.data.content.includes('Invalid `url`') && store.reminders.length === 0, out.data.content);
@@ -918,9 +932,27 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     for (const n of ['self_promote_live', 'self_promote_content']) {
       const res = mockRes();
       await interactions(signed({ ...mcmd(n, [sopt('name', 'C'), sopt('url', YT), sopt('title', 'T')]), member: stranger }), res);
-      assert.ok(JSON.parse(res.body).data.content.includes('permission'), n);
+      assert.ok(JSON.parse(res.body).data.content.includes('will be posted'), n);
     }
-    assert.strictEqual(store.reminders.length, 0);
+    assert.strictEqual(store.reminders.length, 2);
+    store.reminders = [];
+  });
+  await t('announcement embed: colours per kind, YouTube thumbnail, /reminder add mention on its own line', () => {
+    const { buildAnnouncementPayload, youtubeId } = require('../lib/announce');
+    assert.strictEqual(youtubeId('https://www.youtube.com/watch?v=iwKHvnZ5Afw'), 'iwKHvnZ5Afw');
+    assert.strictEqual(youtubeId('https://youtu.be/iwKHvnZ5Afw?t=3'), 'iwKHvnZ5Afw');
+    assert.strictEqual(youtubeId('https://www.youtube.com/live/iwKHvnZ5Afw?si=x'), 'iwKHvnZ5Afw');
+    assert.strictEqual(youtubeId('https://twitch.tv/someone'), null);
+    const live = buildAnnouncementPayload({ guild_id: 'G', role_id: 'G', kind: 'promo_live', message: '🔴 **C** is live over at https://youtu.be/iwKHvnZ5Afw' }, 100);
+    assert.strictEqual(live.content, '@everyone');
+    assert.strictEqual(live.embeds[0].image.url, 'https://i.ytimg.com/vi/iwKHvnZ5Afw/hqdefault.jpg');
+    const rem = buildAnnouncementPayload({ guild_id: 'G', user_id: 'U1', kind: 'reminder', message: 'testing' }, 100);
+    assert.strictEqual(rem.content, '<@U1>');
+    assert.strictEqual(rem.embeds[0].description, 'testing\n🕒 <t:100:F> (<t:100:R>)');
+    assert.strictEqual(rem.embeds[0].image, undefined);
+    const colors = ['maintenance_info', 'maintenance', 'promo_live', 'promo_content', 'reminder', undefined]
+      .map((kind) => buildAnnouncementPayload({ guild_id: 'G', kind, message: 'x' }, 1).embeds[0].color);
+    assert.deepStrictEqual(colors, [0x0077be, 0x77dd77, 0xed4245, 0xf39c12, 0xc3a6ff, 0xc3a6ff]);
   });
   store.reminders = []; freeze('2026-11-09T02:00:20Z');
   await t('a missed one-time reminder is deactivated by cron instead of lingering', async () => {
@@ -952,7 +984,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     freeze('2026-11-18T04:17:10Z');
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     assert.strictEqual(JSON.parse(res.body).sent.length, 1);
-    assert.ok(sentMessages[0].body.content.startsWith(`<@${ADMIN_ID}>\n\nTesting`), sentMessages[0].body.content);
+    assert.strictEqual(sentMessages[0].body.content, `<@${ADMIN_ID}>`);
+    assert.ok(sentMessages[0].body.embeds[0].description.startsWith('Testing\n🕒'), sentMessages[0].body.embeds[0].description);
     assert.strictEqual(store.reminders.length, 0);
   });
   await t('/reminder add also works with a date and no weekday', async () => {

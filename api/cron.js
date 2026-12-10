@@ -9,6 +9,7 @@ const {
 } = require('../lib/db');
 const { sendChannelMessage } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
+const { buildAnnouncementPayload } = require('../lib/announce');
 
 function safeEqual(a, b) {
   // Hash first so both buffers have equal length for timingSafeEqual.
@@ -104,27 +105,8 @@ module.exports = async (req, res) => {
 
       try {
         const ts = Math.floor(due.scheduled.toSeconds());
-        const base = `${reminder.message}\n🕒 <t:${ts}:F> (<t:${ts}:R>)`;
-        const mentions = [];
-        // The @everyone "role" has the same id as the server. A <@&id> mention
-        // of it does not ping anyone; it must be sent as @everyone.
-        const everyone =
-          Boolean(reminder.role_id) && String(reminder.role_id) === String(reminder.guild_id);
-        if (reminder.role_id) mentions.push(everyone ? '@everyone' : `<@&${reminder.role_id}>`);
-        if (reminder.user_id) mentions.push(`<@${reminder.user_id}>`);
-        // Maintenance / promo announcements: the mention sits on its own line, then a blank
-        // line before the text. Other reminders keep "mention text" on one line.
-        const separator = isManagedKind(reminder.kind) ? '\n\n' : ' ';
-        const content = mentions.length ? `${mentions.join(' ')}${separator}${base}` : base;
-
-        await sendChannelMessage(reminder.channel_id, {
-          content,
-          allowed_mentions: {
-            parse: everyone ? ['everyone'] : [],
-            roles: reminder.role_id && !everyone ? [reminder.role_id] : [],
-            users: reminder.user_id ? [reminder.user_id] : [],
-          },
-        });
+        // Mention on its own line, then the text + time inside a coloured embed.
+        await sendChannelMessage(reminder.channel_id, buildAnnouncementPayload(reminder, ts));
         result.sent.push(reminder.id);
         // One-time: done. A maintenance schedule is deleted from the database now
         // that its message is in Discord (never before: a failed send is retried).
