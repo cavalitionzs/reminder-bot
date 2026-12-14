@@ -27,6 +27,7 @@ const { canUse, DENIED_MESSAGE, isAuthorized } = require('../lib/permissions');
 const { buildHelpEmbed } = require('../lib/help');
 const { buildPromoMessage } = require('../lib/promote');
 const { colorFor } = require('../lib/announce');
+const { findDeveloperNote } = require('../lib/developer_note');
 
 const EPHEMERAL = 64; // MessageFlags.Ephemeral
 const DAY_NAMES = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -198,7 +199,7 @@ async function handleReminder(interaction) {
   return reply('Unknown subcommand.');
 }
 
-// /find_schedule: read the maintenance notice from the site, then create a
+// /find schedule: read the maintenance notice from the site, then create a
 // one-time maintenance reminder (same as /reminder add with a date) in the
 // announcement channel that mentions @everyone. Reading the site can take
 // longer than Discord's 3s limit, so answer with a "thinking..." placeholder
@@ -225,7 +226,7 @@ async function createMaintenanceReminder(interaction) {
   }
 
   const channelId = ANNOUNCEMENT_CHANNEL_ID;
-  if (!channelId) return 'Set ANNOUNCEMENT_CHANNEL_ID in the environment before using /find_schedule.';
+  if (!channelId) return 'Set ANNOUNCEMENT_CHANNEL_ID in the environment before using /find schedule.';
   const pendingHere = (await listReminders(guildId)).filter(
     (r) => r.kind === 'maintenance' && String(r.channel_id) === String(channelId),
   );
@@ -243,7 +244,7 @@ async function createMaintenanceReminder(interaction) {
   }
 
   // Reminder 2 (the important one): "maintenance is over", sent when the
-  // maintenance window ends. kind 'maintenance' => /maintenance_schedule_update works on it.
+  // maintenance window ends. kind 'maintenance' => /maintenance-schedule-update works on it.
   const finishMessage = buildFinishAnnouncement(item);
   const finish = await addReminder({
     guild_id: guildId,
@@ -261,7 +262,7 @@ async function createMaintenanceReminder(interaction) {
 
   // Reminder 1: "a new maintenance schedule was announced", sent right away
   // (the cron job picks it up within a minute). Created only together with a
-  // new reminder 2, so running /find_schedule again never repeats the news.
+  // new reminder 2, so running /find schedule again never repeats the news.
   const infoMessage = buildInfoAnnouncement(item);
   let infoNote;
   try {
@@ -298,7 +299,7 @@ async function createMaintenanceReminder(interaction) {
     `└ ${source}\n` +
     (others.length
       ? `⚠️ This channel already has a maintenance reminder: ${others.join(', ')}. ` +
-        'If the schedule changed, update it with `/maintenance_schedule_update`, or delete the outdated one with `/reminder delete`.\n'
+        'If the schedule changed, update it with `/maintenance-schedule-update`, or delete the outdated one with `/reminder delete`.\n'
       : '') +
     'Both are deleted automatically after they are sent.\n' +
     `Preview of reminder 1:\n> ${preview}${infoMessage.length > 300 ? '…' : ''}`
@@ -325,6 +326,30 @@ function handleFindSchedule(interaction) {
       }
     })(),
   );
+  return { type: 5, data: { flags: EPHEMERAL } };
+}
+
+function handleFindDeveloperNote(interaction) {
+  runInBackground((async () => {
+    let content;
+    try {
+      const article = await findDeveloperNote();
+      const body = article.content || '_The article has no readable text content._';
+      const clipped = body.length > 1300 ? `${body.slice(0, 1300)}…` : body;
+      content = `## ${article.title}\n📅 ${article.date}\n\n${clipped}\n\n[Read the full Developer Note](${article.url})`;
+    } catch (error) {
+      console.error('find dev-note failed:', error);
+      content = `Could not fetch the Developer Note: ${error.message}`;
+    }
+    try {
+      await editOriginalResponse(interaction.application_id, interaction.token, {
+        content: content.slice(0, 1990),
+        allowed_mentions: { parse: [] },
+      });
+    } catch (error) {
+      console.error('Could not send Developer Note result:', error.message);
+    }
+  })());
   return { type: 5, data: { flags: EPHEMERAL } };
 }
 
@@ -369,7 +394,7 @@ async function handleMaintenanceSchedule(interaction) {
     `Maintenance schedule **#${inserted[0].id}** created: **${dayLabel(recurrence)} ${time} UTC** in <#${opts.channel}>` +
       `${opts.role ? `, mentioning ${roleDisplay(opts.role, interaction.guild_id)}` : ''}` +
       `${mention ? ', mentioning you' : ''}.\n` +
-      `Change the time later with \`/maintenance_schedule_update id:${inserted[0].id}\`.`,
+      `Change the time later with \`/maintenance-schedule-update id:${inserted[0].id}\`.`,
   );
 }
 
@@ -381,19 +406,19 @@ async function loadMaintenanceSchedule(id, guildId) {
     return { error: `**#${id}** is the "new schedule" announcement, which is sent within a minute. Only the "maintenance finished" schedule can be changed.` };
   }
   if (existing.kind !== 'maintenance') {
-    return { error: `**#${id}** is a regular reminder, not a maintenance schedule. Create one with \`/maintenance_schedule\`.` };
+    return { error: `**#${id}** is a regular reminder, not a maintenance schedule. Create one with \`/maintenance-schedule\`.` };
   }
   if (existing.run_date && existing.is_active === false) {
     return {
       error:
         `Maintenance schedule **#${id}** is one-time and was already sent or has passed, so it can't be changed. ` +
-        'Create a new one with `/maintenance_schedule`.',
+        'Create a new one with `/maintenance-schedule`.',
     };
   }
   return { existing };
 }
 
-// /maintenance_schedule_update: the estimate changed. Give a new `date`
+// /maintenance-schedule-update: the estimate changed. Give a new `date`
 // (postponed to another day), a new `time`, or both.
 async function handleMaintenanceScheduleUpdate(interaction) {
   if (!interaction.guild_id) {
@@ -445,7 +470,7 @@ async function handleMaintenanceScheduleUpdate(interaction) {
   );
 }
 
-// /force_maintenance_update: the maintenance ended earlier than
+// /force-maintenance-update: the maintenance ended earlier than
 // estimated. Move the "maintenance finished" message to the next minute.
 async function handleForceMaintenanceScheduleUpdate(interaction) {
   if (!interaction.guild_id) {
@@ -497,7 +522,7 @@ async function handleForceMaintenanceScheduleUpdate(interaction) {
   );
 }
 
-// /self_promote_live and /self_promote_content: announce a livestream or a new
+// /self-promote-live and /self-promote-content: announce a livestream or a new
 // video/post. Stored as a one-time reminder for the next full minute (UTC), so the
 // cron job posts it about a minute after the command, then deletes it.
 async function handleSelfPromote(interaction, type) {
@@ -588,30 +613,35 @@ module.exports = async (req, res) => {
     } else if (
       interaction.type === 2 &&
       interaction.data &&
-      interaction.data.name === 'find_schedule'
+      interaction.data.name === 'find'
     ) {
-      payload = handleFindSchedule(interaction);
+      const findSubcommand = interaction.data.options && interaction.data.options[0]?.name;
+      payload = findSubcommand === 'schedule'
+        ? handleFindSchedule(interaction)
+        : findSubcommand === 'dev-note'
+          ? handleFindDeveloperNote(interaction)
+          : reply('Unknown find subcommand.');
     } else if (
       interaction.type === 2 &&
       interaction.data &&
-      interaction.data.name === 'maintenance_schedule'
+      interaction.data.name === 'maintenance-schedule'
     ) {
       payload = await handleMaintenanceSchedule(interaction);
     } else if (
       interaction.type === 2 &&
       interaction.data &&
-      interaction.data.name === 'maintenance_schedule_update'
+      interaction.data.name === 'maintenance-schedule-update'
     ) {
       payload = await handleMaintenanceScheduleUpdate(interaction);
     } else if (
       interaction.type === 2 &&
       interaction.data &&
-      interaction.data.name === 'force_maintenance_update'
+      interaction.data.name === 'force-maintenance-update'
     ) {
       payload = await handleForceMaintenanceScheduleUpdate(interaction);
-    } else if (interaction.type === 2 && interaction.data && interaction.data.name === 'self_promote_live') {
+    } else if (interaction.type === 2 && interaction.data && interaction.data.name === 'self-promote-live') {
       payload = await handleSelfPromote(interaction, 'live');
-    } else if (interaction.type === 2 && interaction.data && interaction.data.name === 'self_promote_content') {
+    } else if (interaction.type === 2 && interaction.data && interaction.data.name === 'self-promote-content') {
       payload = await handleSelfPromote(interaction, 'content');
     } else {
       payload = reply('Unsupported interaction.');

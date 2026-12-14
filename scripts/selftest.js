@@ -232,7 +232,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await call(cmd('help', [], stranger));
     const e = out.data.embeds[0];
     const text = JSON.stringify(e);
-    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find_schedule', '/maintenance_schedule', '/maintenance_schedule_update', '/force_maintenance_update', '/self_promote_live', '/self_promote_content']) {
+    for (const c of ['/reminder help', '/reminder list', '/reminder add', '/reminder delete', '/reminder timezone', '/find schedule', '/maintenance-schedule', '/maintenance-schedule-update', '/force-maintenance-update', '/self-promote-live', '/self-promote-content']) {
       assert.ok(text.includes(c), c);
     }
     assert.ok(e.fields.every((f) => f.value.length <= 1024 && f.name.length <= 256));
@@ -278,7 +278,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(!store.reminders.some((r) => r.id === String(ownId)));
   });
   await t('normal member cannot use the maintenance commands', async () => {
-    for (const name of ['find_schedule', 'maintenance_schedule', 'maintenance_schedule_update', 'force_maintenance_update']) {
+    for (const name of ['find schedule', 'maintenance-schedule', 'maintenance-schedule-update', 'force-maintenance-update']) {
       const out = await call(mc(name, stranger));
       assert.strictEqual(out.type, 4, name);
       assert.ok(out.data.content.includes('permission'), name);
@@ -302,9 +302,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const out = await call(cmd('timezone', [], { user: { id: ADMIN_ID }, roles: [] }));
     assert.ok(out.data.content.includes('Default timezone'));
   });
-  await t('Vice role can use /find_schedule (deferred)', async () => {
+  await t('Vice role can use /find schedule (deferred)', async () => {
     lookup = async () => ({ found: false });
-    const out = await call(mc('find_schedule', vice));
+    const out = await call(mc('find schedule', vice));
     assert.strictEqual(out.type, 5); await background.idle();
   });
   await t('a similar-but-wrong user id or role id is denied', async () => {
@@ -420,7 +420,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(realMaint.parseUtcTime('24:00'), null);
     assert.strictEqual(realMaint.parseUtcTime('abc'), null);
   });
-  // ---- /find_schedule: read the notice, then create the @everyone reminder ----
+  // ---- /find schedule: read the notice, then create the @everyone reminder ----
   const ANN_CHANNEL = 'ACI1';
   const article = '<p>Hello Travelers,</p><p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 01:00 - 09:00 (UTC) (8 hours)</p>'
     + '<p>✦ Maintenance Details</p><p>- Bug fixes</p><p>✦ Maintenance Compensation</p><p>- 300 Diamonds</p>';
@@ -434,7 +434,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
       start_utc: parsed.start.toISOString(), end_utc: parsed.end.toISOString(),
     };
   };
-  const findRun = async () => { const out = await run(mcmd('find_schedule', [])); await background.idle(); return out; };
+  const findRun = async () => { const out = await run(mcmd('find schedule', [])); await background.idle(); return out; };
   const lastEdit = () => sentMessages[sentMessages.length - 1];
 
   await t('buildAnnouncement: bold title + ✦ sections, greeting dropped', async () => {
@@ -469,7 +469,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   freeze('2026-11-18T04:00:00Z'); // Wednesday, the day before the maintenance
   const byKind = (k) => store.reminders.filter((r) => r.kind === k);
   const runCron = async () => { const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res); return JSON.parse(res.body); };
-  await t('/find_schedule creates TWO reminders: new-schedule info (now) + maintenance finished (end time)', async () => {
+  await t('/find schedule creates TWO reminders: new-schedule info (now) + maintenance finished (end time)', async () => {
     lookup = async () => ({ found: true, hour: '09:00 UTC', item: makeItem() });
     const out = await findRun();
     assert.strictEqual(out.type, 5);
@@ -502,18 +502,18 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(m.body.content.includes(`<#${ANN_CHANNEL}>`));
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: [] });
   });
-  await t('/find_schedule run again does not create duplicates (neither of the two)', async () => {
+  await t('/find schedule run again does not create duplicates (neither of the two)', async () => {
     await findRun();
     assert.strictEqual(store.reminders.length, 2);
     assert.ok(lastEdit().body.content.includes('Already scheduled'), lastEdit().body.content);
   });
-  await t('/find_schedule warns when the same day already has another time (revised notice) and adds both again', async () => {
+  await t('/find schedule warns when the same day already has another time (revised notice) and adds both again', async () => {
     byKind('maintenance')[0].reminder_time = '08:00';
     await findRun();
     assert.strictEqual(store.reminders.length, 4);
     assert.ok(lastEdit().body.content.includes('already has a maintenance reminder'), lastEdit().body.content);
   });
-  await t('/find_schedule refuses a maintenance that is already over (nothing created)', async () => {
+  await t('/find schedule refuses a maintenance that is already over (nothing created)', async () => {
     store.reminders = [];
     freeze('2026-11-19T12:00:00Z');
     await findRun();
@@ -572,10 +572,10 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(msg.startsWith('✅ **Maintenance complete**') && msg.includes('has ended') && !msg.includes('Compensation'), msg);
     assert.deepStrictEqual(realMaint.momentNextMinute(Date.UTC(2026, 10, 18, 23, 59, 30)), { date: '2026-11-19', time: '00:00' });
   });
-  await t('/maintenance_schedule_update on the info announcement is refused with an explanation', async () => {
+  await t('/maintenance-schedule-update on the info announcement is refused with an explanation', async () => {
     store.reminders = [{ id: '95', guild_id: 'G1', channel_id: ANN_CHANNEL, role_id: 'G1', message: 'x', weekday: 3, run_date: '2026-11-18',
       reminder_time: '04:01', timezone: 'UTC', kind: 'maintenance_info', is_active: true, last_sent_date: null }];
-    const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 95 }, { name: 'time', type: 3, value: '05:00' }]));
+    const out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: 95 }, { name: 'time', type: 3, value: '05:00' }]));
     assert.ok(out.data.content.includes('new schedule'), out.data.content);
   });
   const maintRow = (id, extra = {}) => ({ id, guild_id: 'G1', channel_id: ANN_CHANNEL, role_id: 'G1', message: 'm', weekday: 4,
@@ -620,7 +620,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(sentMessages[0].body.embeds[0].description.startsWith('hi\n🕒'), sentMessages[0].body.embeds[0].description);
     assert.deepStrictEqual(sentMessages[0].body.allowed_mentions.parse, ['everyone']);
   });
-  await t('/find_schedule warns when a newer notice could not be read', async () => {
+  await t('/find schedule warns when a newer notice could not be read', async () => {
     store.reminders = [];
     freeze('2026-11-19T12:00:00Z'); // the (older) maintenance is already over
     lookup = async () => ({ found: true, item: { ...makeItem(), status: 'finished', newer_unparsed: ['Version 2.5 Maintenance Schedule'] } });
@@ -629,12 +629,12 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(c.includes('newer notice could not be read') && c.includes('Version 2.5 Maintenance Schedule'), c);
     freeze('2026-11-18T04:00:00Z');
   });
-  await t('/find_schedule reports when nothing is found', async () => {
+  await t('/find schedule reports when nothing is found', async () => {
     lookup = async () => ({ found: false });
     await findRun();
     assert.ok(lastEdit().body.content.includes('No article'));
   });
-  await t('/find_schedule reports lookup errors instead of hanging', async () => {
+  await t('/find schedule reports lookup errors instead of hanging', async () => {
     lookup = async () => { throw new Error('Access Denied'); };
     const out = await findRun();
     assert.strictEqual(out.type, 5);
@@ -642,9 +642,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   });
   store.reminders = [];
   freeze('2026-11-09T02:00:20Z'); // back to the time used before this block
-  await t('/maintenance_schedule creates a UTC maintenance row', async () => {
+  await t('/maintenance-schedule creates a UTC maintenance row', async () => {
     store.reminders = [];
-    const out = await run(mcmd('maintenance_schedule', [
+    const out = await run(mcmd('maintenance-schedule', [
       { name: 'date', type: 3, value: '2026-11-19' }, { name: 'time', type: 3, value: '9:00 UTC' },
       { name: 'channel', type: 7, value: 'C9' }, { name: 'role', type: 8, value: 'R9' },
     ]));
@@ -654,17 +654,17 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(row.kind, 'maintenance'); assert.strictEqual(row.timezone, 'UTC');
     assert.strictEqual(row.reminder_time, '09:00'); assert.ok(row.message.length > 0);
   });
-  await t('/maintenance_schedule rejects invalid time', async () => {
-    const out = await run(mcmd('maintenance_schedule', [
+  await t('/maintenance-schedule rejects invalid time', async () => {
+    const out = await run(mcmd('maintenance-schedule', [
       { name: 'date', type: 3, value: '2026-11-19' }, { name: 'time', type: 3, value: '99:00' },
       { name: 'channel', type: 7, value: 'C9' },
     ]));
     assert.ok(out.data.content.startsWith('Invalid time'));
   });
-  await t('/maintenance_schedule_update changes the UTC time by id', async () => {
+  await t('/maintenance-schedule-update changes the UTC time by id', async () => {
     const id = Number(store.reminders[0].id);
     store.reminders[0].last_sent_date = '2026-11-19';
-    const out = await run(mcmd('maintenance_schedule_update', [
+    const out = await run(mcmd('maintenance-schedule-update', [
       { name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '10:30' },
     ]));
     assert.ok(out.data.content.includes('Thursday 2026-11-19 (one-time) 10:30 UTC') && out.data.content.includes('was 09:00'), out.data.content);
@@ -672,18 +672,18 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(store.reminders[0].last_sent_date, null);
   });
   await t('update: unknown id, invalid time, and regular reminder are refused', async () => {
-    let out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 999 }, { name: 'time', type: 3, value: '10:00' }]));
+    let out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: 999 }, { name: 'time', type: 3, value: '10:00' }]));
     assert.ok(out.data.content.includes('not found'));
-    out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 1 }, { name: 'time', type: 3, value: 'xx' }]));
+    out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: 1 }, { name: 'time', type: 3, value: 'xx' }]));
     assert.ok(out.data.content.startsWith('Invalid time'));
     store.reminders.push({ id: '50', guild_id: 'G1', kind: 'reminder', weekday: 1, reminder_time: '02:00', timezone: 'UTC' });
-    out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 50 }, { name: 'time', type: 3, value: '10:00' }]));
+    out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: 50 }, { name: 'time', type: 3, value: '10:00' }]));
     assert.ok(out.data.content.includes('regular reminder'));
     assert.strictEqual(store.reminders.find((r) => r.id === '50').reminder_time, '02:00');
   });
   await t('update cannot touch another server\'s schedule', async () => {
     const id = Number(store.reminders[0].id);
-    const body = mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '01:00' }], { guild_id: 'OTHER' });
+    const body = mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '01:00' }], { guild_id: 'OTHER' });
     const out = await run(body);
     assert.ok(out.data.content.includes('not found'));
     assert.strictEqual(store.reminders[0].reminder_time, '10:30');
@@ -732,10 +732,10 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(out.data.embeds[0].description.includes('Daily 08:00'), out.data.embeds[0].description);
   });
   await t('a daily maintenance row from an older version can still be updated and stays daily', async () => {
-    // /maintenance_schedule no longer creates repeating rows, but old ones may exist in the database.
+    // /maintenance-schedule no longer creates repeating rows, but old ones may exist in the database.
     store.reminders = [{ id: '80', guild_id: 'G1', channel_id: 'C9', user_id: null, role_id: 'R9', message: 'm',
       weekday: null, run_date: null, reminder_time: '09:00', timezone: 'UTC', kind: 'maintenance', is_active: true, last_sent_date: null }];
-    let out = await run(mcmd('maintenance_schedule_update', [
+    let out = await run(mcmd('maintenance-schedule-update', [
       { name: 'id', type: 4, value: Number(store.reminders[0].id) }, { name: 'time', type: 3, value: '10:15' },
     ]));
     assert.ok(out.data.content.includes('Every day 10:15 UTC') && out.data.content.includes('was 09:00'), out.data.content);
@@ -804,9 +804,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const d = out.data.embeds[0].description;
     assert.ok(d.includes('Every Fri 07:35') && d.includes('Thu 2026-11-19 (once) 09:00'), d);
   });
-  await t('/maintenance_schedule one-time (user example: Thursday 19 November 2026 09:00 UTC)', async () => {
+  await t('/maintenance-schedule one-time (user example: Thursday 19 November 2026 09:00 UTC)', async () => {
     store.reminders = [];
-    const out = await run(mcmd('maintenance_schedule', addOpts({
+    const out = await run(mcmd('maintenance-schedule', addOpts({
       date: '19 November 2026', time: '09:00', channel: 'C9', message: 'Maintenance Update Complete!',
     })));
     assert.ok(out.data.content.includes('Thursday 2026-11-19 (one-time) 09:00 UTC'), out.data.content);
@@ -816,10 +816,10 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   });
   await t('update of a one-time schedule: time changes, a past moment is refused', async () => {
     const id = Number(store.reminders[0].id);
-    let out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '10:00' }]));
+    let out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '10:00' }]));
     assert.ok(out.data.content.includes('Thursday 2026-11-19 (one-time) 10:00 UTC'), out.data.content);
     freeze('2026-11-19T09:30:00Z');
-    out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '08:00' }]));
+    out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: id }, { name: 'time', type: 3, value: '08:00' }]));
     assert.ok(out.data.content.includes('already passed'), out.data.content);
     assert.strictEqual(store.reminders[0].reminder_time, '10:00');
     store.reminders[0].reminder_time = '09:00';
@@ -841,18 +841,18 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(list.data.content.startsWith('No active'), JSON.stringify(list));
   });
   await t('update of a maintenance schedule that was already sent+deleted says not found', async () => {
-    const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: sentMaintId }, { name: 'time', type: 3, value: '11:00' }]));
+    const out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: sentMaintId }, { name: 'time', type: 3, value: '11:00' }]));
     assert.ok(out.data.content.includes('was not found'), out.data.content);
   });
   await t('update refuses a one-time schedule that is switched off (delete fallback)', async () => {
     store.reminders = [{ id: '90', guild_id: 'G1', channel_id: 'C1', user_id: null, role_id: null, message: 'm', weekday: 4,
       run_date: '2026-11-19', reminder_time: '09:00', timezone: 'UTC', kind: 'maintenance', is_active: false, last_sent_date: null }];
-    const out = await run(mcmd('maintenance_schedule_update', [{ name: 'id', type: 4, value: 90 }, { name: 'time', type: 3, value: '11:00' }]));
+    const out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: 90 }, { name: 'time', type: 3, value: '11:00' }]));
     assert.ok(out.data.content.includes('already sent'), out.data.content);
   });
   // ---- postponed (date) and ended early (force) ----
-  const upd = (opts) => run(mcmd('maintenance_schedule_update', opts));
-  const frc = (opts = []) => run(mcmd('force_maintenance_update', opts));
+  const upd = (opts) => run(mcmd('maintenance-schedule-update', opts));
+  const frc = (opts = []) => run(mcmd('force-maintenance-update', opts));
   const pend = (id, extra = {}) => maintRow(String(id), { run_date: '2026-12-09', reminder_time: '10:00', weekday: 3, ...extra });
   await t('update: postponed to the next day (date only) keeps the time, fixes the weekday', async () => {
     freeze('2026-12-08T04:00:00Z'); store.reminders = [pend(301)];
@@ -925,7 +925,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   await t('force/update are only for Admin / Vice', async () => {
     store.reminders = [pend(340)];
     const stranger = { user: { id: 'U-RANDOM' }, roles: ['x'] };
-    for (const n of ['force_maintenance_update', 'maintenance_schedule_update']) {
+    for (const n of ['force-maintenance-update', 'maintenance-schedule-update']) {
       const res = mockRes();
       await interactions(signed({ ...mcmd(n, [{ name: 'id', type: 4, value: 340 }, { name: 'time', type: 3, value: '09:31' }]), member: stranger }), res);
       assert.ok(JSON.parse(res.body).data.content.includes('permission'), n);
@@ -933,7 +933,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(store.reminders[0].reminder_time, '10:00');
   });
   store.reminders = []; freeze('2026-11-09T02:00:20Z');
-  // ---- /self_promote_live and /self_promote_content ----
+  // ---- /self-promote-live and /self-promote-content ----
   const promote = require('../lib/promote');
   const sopt = (name, value, type = 3) => ({ name, type, value });
   const YT = 'https://www.youtube.com/watch?v=abc123';
@@ -947,9 +947,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     }
     assert.ok(promote.buildPromoMessage('live', { name: 'C', url: YT, message: 'x'.repeat(2000) }).error.includes('too long'));
   });
-  await t('/self_promote_live: posted at the next minute (12:00 -> 12:01) with @everyone, then deleted', async () => {
+  await t('/self-promote-live: posted at the next minute (12:00 -> 12:01) with @everyone, then deleted', async () => {
     freeze('2026-12-10T05:00:20Z'); store.reminders = []; sentMessages.length = 0;
-    const out = await run(mcmd('self_promote_live', [sopt('name', 'Cavalitionzs'), sopt('url', YT)]));
+    const out = await run(mcmd('self-promote-live', [sopt('name', 'Cavalitionzs'), sopt('url', YT)]));
     assert.ok(out.data.content.includes('2026-12-10 05:01 UTC') && out.data.content.includes('@everyone'), out.data.content);
     assert.deepStrictEqual(out.data.allowed_mentions, { parse: [] });
     assert.strictEqual(store.reminders.length, 1);
@@ -967,9 +967,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
     assert.strictEqual(store.reminders.length, 0);
   });
-  await t('/self_promote_content with another role and channel mentions only that role', async () => {
+  await t('/self-promote-content with another role and channel mentions only that role', async () => {
     freeze('2026-12-10T05:00:20Z'); store.reminders = []; sentMessages.length = 0;
-    const out = await run(mcmd('self_promote_content', [sopt('name', 'Cavalitionzs'), sopt('title', 'Boss Guide'), sopt('url', YT), sopt('role', 'R5', 8), sopt('channel', 'C77', 7), sopt('message', 'posted a new video:')]));
+    const out = await run(mcmd('self-promote-content', [sopt('name', 'Cavalitionzs'), sopt('title', 'Boss Guide'), sopt('url', YT), sopt('role', 'R5', 8), sopt('channel', 'C77', 7), sopt('message', 'posted a new video:')]));
     assert.ok(out.data.content.includes('<@&R5>') && out.data.content.includes('<#C77>'), out.data.content);
     assert.strictEqual(store.reminders[0].kind, 'promo_content');
     freeze('2026-12-10T05:01:05Z'); await runCron();
@@ -983,16 +983,16 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   });
   await t('/self_promote: bad url creates nothing; listed with 📣; can be cancelled; open to every member', async () => {
     freeze('2026-12-10T05:00:20Z'); store.reminders = [];
-    let out = await run(mcmd('self_promote_live', [sopt('name', 'C'), sopt('url', 'not a link')]));
+    let out = await run(mcmd('self-promote-live', [sopt('name', 'C'), sopt('url', 'not a link')]));
     assert.ok(out.data.content.includes('Invalid `url`') && store.reminders.length === 0, out.data.content);
-    await run(mcmd('self_promote_live', [sopt('name', 'C'), sopt('url', YT)]));
+    await run(mcmd('self-promote-live', [sopt('name', 'C'), sopt('url', YT)]));
     out = await run(cmd('list', []));
     assert.ok(JSON.stringify(out).includes('📣'), JSON.stringify(out).slice(0, 300));
     const id = Number(store.reminders[0].id);
     out = await run(cmd('delete', [sopt('id', id, 4)]));
     assert.strictEqual(store.reminders.length, 0);
     const stranger = { user: { id: 'U-RANDOM' }, roles: ['x'] };
-    for (const n of ['self_promote_live', 'self_promote_content']) {
+    for (const n of ['self-promote-live', 'self-promote-content']) {
       const res = mockRes();
       await interactions(signed({ ...mcmd(n, [sopt('name', 'C'), sopt('url', YT), sopt('title', 'T')]), member: stranger }), res);
       assert.ok(JSON.parse(res.body).data.content.includes('will be posted'), n);
@@ -1008,7 +1008,7 @@ process.env.SERVER_RESET_CHANNEL_ID = 'RESET1';
     const creator = { user: { id: 'USER1' }, roles: [] };
     const other = { user: { id: 'USER2' }, roles: [] };
     const makePromo = async () => {
-      const res = await run({ ...mcmd('self_promote_live', [sopt('name', 'Creator'), sopt('url', YT), sopt('channel', '1580501750865989642', 7)], { member: creator }) });
+      const res = await run({ ...mcmd('self-promote-live', [sopt('name', 'Creator'), sopt('url', YT), sopt('channel', '1580501750865989642', 7)], { member: creator }) });
       assert.ok(res.data.content.includes('will be posted'));
       return store.reminders[0].id;
     };
@@ -1085,9 +1085,9 @@ process.env.SERVER_RESET_CHANNEL_ID = 'RESET1';
 
   console.log('Date without weekday');
   freeze('2026-11-18T04:00:00Z'); // Wednesday
-  await t('/maintenance_schedule date:2026-11-18 time:04:17 mention:True (user example)', async () => {
+  await t('/maintenance-schedule date:2026-11-18 time:04:17 mention:True (user example)', async () => {
     store.reminders = []; sentMessages.length = 0;
-    const out = await run(mcmd('maintenance_schedule', [
+    const out = await run(mcmd('maintenance-schedule', [
       { name: 'date', type: 3, value: '2026-11-18' }, { name: 'time', type: 3, value: '04:17' },
       { name: 'channel', type: 7, value: 'C9' }, { name: 'message', type: 3, value: 'Testing' },
       { name: 'mention', type: 5, value: true },
@@ -1126,22 +1126,22 @@ process.env.SERVER_RESET_CHANNEL_ID = 'RESET1';
     assert.ok(out.data.content.includes('created'), out.data.content);
   });
 
-  console.log('/maintenance_schedule is one-time only');
-  await t('/maintenance_schedule without a date is refused and stores nothing', async () => {
+  console.log('/maintenance-schedule is one-time only');
+  await t('/maintenance-schedule without a date is refused and stores nothing', async () => {
     store.reminders = [];
-    const out = await run(mcmd('maintenance_schedule', addOpts({ time: '09:00', channel: 'C9' })));
+    const out = await run(mcmd('maintenance-schedule', addOpts({ time: '09:00', channel: 'C9' })));
     assert.ok(out.data.content.startsWith('A date is required'), out.data.content);
     assert.strictEqual(store.reminders.length, 0);
   });
-  await t('/maintenance_schedule refuses a past date and a bad date', async () => {
-    let out = await run(mcmd('maintenance_schedule', addOpts({ date: '2026-11-10', time: '09:00', channel: 'C9' })));
+  await t('/maintenance-schedule refuses a past date and a bad date', async () => {
+    let out = await run(mcmd('maintenance-schedule', addOpts({ date: '2026-11-10', time: '09:00', channel: 'C9' })));
     assert.ok(out.data.content.includes('already passed'), out.data.content);
-    out = await run(mcmd('maintenance_schedule', addOpts({ date: 'soon', time: '09:00', channel: 'C9' })));
+    out = await run(mcmd('maintenance-schedule', addOpts({ date: 'soon', time: '09:00', channel: 'C9' })));
     assert.ok(out.data.content.startsWith('Invalid date'), out.data.content);
     assert.strictEqual(store.reminders.length, 0);
   });
-  await t('every /maintenance_schedule row is one-time (run_date set), never repeating', async () => {
-    await run(mcmd('maintenance_schedule', addOpts({ date: '2026-11-19', time: '09:00', channel: 'C9' })));
+  await t('every /maintenance-schedule row is one-time (run_date set), never repeating', async () => {
+    await run(mcmd('maintenance-schedule', addOpts({ date: '2026-11-19', time: '09:00', channel: 'C9' })));
     assert.strictEqual(store.reminders.length, 1);
     assert.strictEqual(store.reminders[0].run_date, '2026-11-19');
     assert.strictEqual(store.reminders[0].kind, 'maintenance');
