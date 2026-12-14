@@ -89,23 +89,39 @@ module.exports = async (req, res) => {
         if (!claimed) {
           result.developerNote = 'already-posted';
         } else {
-          const compact = String(note.content || '')
-            .replace(/\r/g, '')
-            .split('\n')
-            .map((line) => line.replace(/[ \t]+/g, ' ').trim())
-            .filter(Boolean)
-            .join('\n');
-          const body = compact.length > 3600 ? `${compact.slice(0, 3590)}…` : compact;
-          const description = `📅 ${note.date}\n\n${body || '_No readable article text was returned._'}`;
+          const highlights = Array.isArray(note.highlights) ? note.highlights.slice(0, 7) : [];
+          const gifts = Array.isArray(note.gifts) ? note.gifts.slice(0, 8) : [];
+          const fields = [];
+          if (highlights.length) {
+            fields.push({
+              name: '✨ Developer Note Highlights',
+              value: highlights.map((item) => `✦ ${item}`).join('\n').slice(0, 1024),
+              inline: false,
+            });
+          }
+          if (gifts.length) {
+            fields.push({
+              name: '🎁 Special Gifts',
+              value: gifts.map((item) => `• ${item}`).join('\n').slice(0, 1024),
+              inline: false,
+            });
+          }
+          fields.push({
+            name: '🔗 Read the full Developer Note',
+            value: `[Open Developer Note #${String(note.id)}](${note.url})`,
+            inline: false,
+          });
+          const embed = {
+            title: String(note.title || 'Developer Note').slice(0, 256),
+            url: note.url,
+            description: `🌟 **Greetings, Star Guardians!**\n\nA new Developer Note has arrived.\n📅 ${note.date}`,
+            color: 0x2b8ac6,
+            footer: { text: 'The Seven Deadly Sins: Origin · Developer Note' },
+          };
+          if (fields.length) embed.fields = fields;
           try {
             await sendChannelMessage(developerNoteChannel, {
-              embeds: [{
-                title: note.title.slice(0, 256),
-                url: note.url,
-                description: description.slice(0, 4096),
-                color: 0x2b8ac6,
-                footer: { text: 'The Seven Deadly Sins: Origin · Developer Note' },
-              }],
+              embeds: [embed],
               allowed_mentions: { parse: [] },
             });
             await markDeveloperNoteSent(note.id);

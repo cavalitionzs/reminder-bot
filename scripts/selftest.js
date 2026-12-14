@@ -112,6 +112,28 @@ let passed = 0;
 async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name); }
 
 (async () => {
+  console.log('Developer Note card parsing');
+  await t('extracts compact highlights and gift items from article text', async () => {
+    const { extractCardContent } = require('../lib/developer_note');
+    const parsed = extractCardContent([
+      'Greetings, Star Guardians!',
+      'Version 3.0 Update Key Details',
+      '1. Burst System Revamp: Burst Life and Burst Daze',
+      '2. New Heroes Focused on a Single Weapon',
+      '2026 Year-End Developer Notes Special Gift',
+      '• Star Fragment x1,000',
+      '• SSR Crafted Weapon Selection Chest x1',
+    ].join('\n'));
+    assert.deepStrictEqual(parsed.highlights, [
+      'Burst System Revamp: Burst Life and Burst Daze',
+      'New Heroes Focused on a Single Weapon',
+    ]);
+    assert.deepStrictEqual(parsed.gifts, [
+      'Star Fragment x1,000',
+      'SSR Crafted Weapon Selection Chest x1',
+    ]);
+  });
+
   console.log('Signature');
   await t('valid signature accepted', async () => {
     const ts = '123'; const raw = '{"a":1}';
