@@ -27,7 +27,6 @@ const { canUse, DENIED_MESSAGE, isAuthorized } = require('../lib/permissions');
 const { buildHelpEmbed } = require('../lib/help');
 const { buildPromoMessage } = require('../lib/promote');
 const { colorFor } = require('../lib/announce');
-const { findDeveloperNote } = require('../lib/developer_note');
 
 const EPHEMERAL = 64; // MessageFlags.Ephemeral
 const DAY_NAMES = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -329,30 +328,6 @@ function handleFindSchedule(interaction) {
   return { type: 5, data: { flags: EPHEMERAL } };
 }
 
-function handleFindDeveloperNote(interaction) {
-  runInBackground((async () => {
-    let content;
-    try {
-      const article = await findDeveloperNote();
-      const body = article.content || '_The article has no readable text content._';
-      const clipped = body.length > 1300 ? `${body.slice(0, 1300)}…` : body;
-      content = `## ${article.title}\n📅 ${article.date}\n\n${clipped}\n\n[Read the full Developer Note](${article.url})`;
-    } catch (error) {
-      console.error('find dev-note failed:', error);
-      content = `Could not fetch the Developer Note: ${error.message}`;
-    }
-    try {
-      await editOriginalResponse(interaction.application_id, interaction.token, {
-        content: content.slice(0, 1990),
-        allowed_mentions: { parse: [] },
-      });
-    } catch (error) {
-      console.error('Could not send Developer Note result:', error.message);
-    }
-  })());
-  return { type: 5, data: { flags: EPHEMERAL } };
-}
-
 async function handleMaintenanceSchedule(interaction) {
   if (!interaction.guild_id) {
     return reply('This command can only be used in a server.');
@@ -618,9 +593,7 @@ module.exports = async (req, res) => {
       const findSubcommand = interaction.data.options && interaction.data.options[0]?.name;
       payload = findSubcommand === 'schedule'
         ? handleFindSchedule(interaction)
-        : findSubcommand === 'dev-note'
-          ? handleFindDeveloperNote(interaction)
-          : reply('Unknown find subcommand.');
+        : reply('Unknown find subcommand.');
     } else if (
       interaction.type === 2 &&
       interaction.data &&

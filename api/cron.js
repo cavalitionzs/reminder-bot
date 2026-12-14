@@ -6,10 +6,14 @@ const {
   releaseClaim,
   deactivateReminder,
   removeReminder,
+  claimDeveloperNote,
+  markDeveloperNoteSent,
+  releaseDeveloperNoteClaim,
 } = require('../lib/db');
 const { sendChannelMessage } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
 const { buildAnnouncementPayload } = require('../lib/announce');
+const { findDeveloperNote } = require('../lib/developer_note');
 
 function safeEqual(a, b) {
   // Hash first so both buffers have equal length for timingSafeEqual.
@@ -71,9 +75,55 @@ module.exports = async (req, res) => {
 
   const windowMinutes = Math.max(1, Number(process.env.CATCHUP_MINUTES) || 5);
   const nowUtc = DateTime.utc();
-  const result = { checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [] };
+  const result = { checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [], developerNote: 'not-checked' };
 
   try {
+    // Automatically publish a newly discovered Developer Note. The cron endpoint
+    // already runs on the project's external schedule; the DB claim prevents duplicates.
+    const developerNoteChannel = process.env.DEVELOPER_NOTE_CHANNEL_ID || process.env.ANNOUNCEMENT_CHANNEL_ID;
+    if (developerNoteChannel && process.env.DISABLE_AUTO_DEVELOPER_NOTE !== 'true') {
+      let note;
+      try {
+        note = await findDeveloperNote();
+        const claimed = await claimDeveloperNote(note.id);
+        if (!claimed) {
+          result.developerNote = 'already-posted';
+        } else {
+          const compact = String(note.content || '')
+            .replace(/\r/g, '')
+            .split('\n')
+            .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+            .filter(Boolean)
+            .join('\n');
+          const body = compact.length > 3600 ? `${compact.slice(0, 3590)}…` : compact;
+          const description = `📅 ${note.date}\n\n${body || '_No readable article text was returned._'}`;
+          try {
+            await sendChannelMessage(developerNoteChannel, {
+              embeds: [{
+                title: note.title.slice(0, 256),
+                url: note.url,
+                description: description.slice(0, 4096),
+                color: 0x2b8ac6,
+                footer: { text: 'The Seven Deadly Sins: Origin · Developer Note' },
+              }],
+              allowed_mentions: { parse: [] },
+            });
+            await markDeveloperNoteSent(note.id);
+            result.developerNote = `posted:${note.id}`;
+          } catch (sendError) {
+            await releaseDeveloperNoteClaim(note.id).catch(() => {});
+            throw sendError;
+          }
+        }
+      } catch (error) {
+        result.developerNote = 'error';
+        result.errors.push({ task: 'developer-note', error: error.message });
+        console.error('Automatic Developer Note check failed:', error.message);
+      }
+    } else {
+      result.developerNote = 'skipped-no-channel';
+    }
+
     const reminders = await getActiveReminders();
     result.checked = reminders.length;
 

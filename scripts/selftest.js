@@ -11,6 +11,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
 const pubHex = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
 process.env.DISCORD_PUBLIC_KEY = pubHex;
 process.env.CRON_SECRET = 'test-secret';
+process.env.DISABLE_AUTO_DEVELOPER_NOTE = 'true';
 process.env.DISCORD_TOKEN = 'fake-token';
 process.env.ANNOUNCEMENT_CHANNEL_ID = 'ACI1';
 process.env.SELF_PROMOTE_CHANNEL_ID = 'SF1';

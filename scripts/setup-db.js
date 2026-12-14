@@ -44,6 +44,13 @@ ALTER TABLE reminders ADD COLUMN IF NOT EXISTS created_by_user_id VARCHAR(30);
 
 CREATE INDEX IF NOT EXISTS idx_reminders_active
   ON reminders (is_active, guild_id, weekday, reminder_time);
+
+-- Prevent automatic Developer Note announcements from being duplicated.
+CREATE TABLE IF NOT EXISTS developer_note_posts (
+  article_id VARCHAR(40) PRIMARY KEY,
+  status VARCHAR(16) NOT NULL DEFAULT 'sending',
+  sent_at TIMESTAMPTZ
+);
 `;
 
 pool
