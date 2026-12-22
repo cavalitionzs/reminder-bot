@@ -12,6 +12,8 @@ const pubHex = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).t
 process.env.DISCORD_PUBLIC_KEY = pubHex;
 process.env.CRON_SECRET = 'test-secret';
 process.env.DISABLE_AUTO_DEVELOPER_NOTE = 'true';
+process.env.DISABLE_AUTO_SPECIAL_LIVESTREAM = 'true';
+process.env.NEWS_CHANNEL_ID = 'NEWS1';
 process.env.DISCORD_TOKEN = 'fake-token';
 process.env.ANNOUNCEMENT_CHANNEL_ID = 'ACI1';
 process.env.SELF_PROMOTE_CHANNEL_ID = 'SF1';
@@ -21,7 +23,7 @@ process.env.ADMIN_USER_ID = 'ADMIN1';
 process.env.VICE_ROLE_ID = 'VICE1';
 
 // ---- In-memory fake of lib/db.js ----
-const store = { reminders: [], nextId: 1 };
+const store = { reminders: [], nextId: 1, developerNotePosts: new Set(), specialLivestreamPosts: new Set() };
 const dbPath = require.resolve('../lib/db');
 require.cache[dbPath] = {
   id: dbPath, filename: dbPath, loaded: true,
@@ -53,6 +55,14 @@ require.cache[dbPath] = {
       return n - store.reminders.length;
     },
     deactivateReminder: async (id) => { store.reminders.find((x) => x.id === String(id)).is_active = false; },
+    hasDeveloperNoteBeenProcessed: async (id) => store.developerNotePosts.has(String(id)),
+    claimDeveloperNote: async (id) => { if (store.developerNotePosts.has(String(id))) return false; store.developerNotePosts.add(String(id)); return true; },
+    markDeveloperNoteSent: async () => {},
+    releaseDeveloperNoteClaim: async (id) => store.developerNotePosts.delete(String(id)),
+    hasSpecialLivestreamBeenProcessed: async (id) => store.specialLivestreamPosts.has(String(id)),
+    claimSpecialLivestream: async (id) => { if (store.specialLivestreamPosts.has(String(id))) return false; store.specialLivestreamPosts.add(String(id)); return true; },
+    markSpecialLivestreamSent: async () => {},
+    releaseSpecialLivestreamClaim: async (id) => store.specialLivestreamPosts.delete(String(id)),
     claimReminder: async (id, d) => {
       const r = store.reminders.find((x) => x.id === String(id));
       if (!r || r.last_sent_date === d) return false;
@@ -67,7 +77,30 @@ require.cache[dbPath] = {
 // ---- Fake Discord REST ----
 const sentMessages = [];
 let failNextSend = false;
-global.fetch = async (url, init) => {
+const netmarbleRequests = [];
+let specialLivestreamArticleId = '777';
+global.fetch = async (url, init = {}) => {
+  const requestUrl = String(url);
+  if (requestUrl.includes('7origin.netmarble.com/api/data-list')) {
+    netmarbleRequests.push(requestUrl);
+    return {
+      ok: true,
+      text: async () => JSON.stringify({ resultData: { articleList: [{
+        id: specialLivestreamArticleId, menuSeq: 7,
+        title: 'Version 3.0 Special Livestream', regDate: '1790000000000',
+      }] } }),
+    };
+  }
+  if (requestUrl.includes('7origin.netmarble.com/api/data-article')) {
+    netmarbleRequests.push(requestUrl);
+    return {
+      ok: true,
+      text: async () => JSON.stringify({ resultData: { article: {
+        id: specialLivestreamArticleId, menuSeq: 7,
+        title: 'Version 3.0 Special Livestream', content: '<p>Livestream details</p>', regDate: '1790000000000',
+      } } }),
+    };
+  }
   if (failNextSend) { failNextSend = false; return { ok: false, status: 500, text: async () => 'boom' }; }
   sentMessages.push({ url, body: JSON.parse(init.body) });
   return { ok: true, status: 200, json: async () => ({ id: '1' }) };
@@ -396,6 +429,35 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
   await t('second call in same window does NOT send again', async () => {
     const res = mockRes(); await cron(cronReq({}, '/api/cron?secret=test-secret'), res);
     assert.strictEqual(res.statusCode, 200); assert.strictEqual(sentMessages.length, 1);
+  });
+  console.log('Automatic Special Livestream polling');
+  await t('uses NEWS_CHANNEL_ID and skips article detail when the latest ID is already processed', async () => {
+    process.env.DISABLE_AUTO_SPECIAL_LIVESTREAM = 'false';
+    store.specialLivestreamPosts.add(specialLivestreamArticleId);
+    netmarbleRequests.length = 0;
+    sentMessages.length = 0;
+    const res = mockRes();
+    await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    const body = JSON.parse(res.body);
+    assert.strictEqual(body.specialLivestream, 'already-posted');
+    assert.strictEqual(netmarbleRequests.length, 1, 'only data-list should be requested');
+    assert.ok(netmarbleRequests[0].includes('menuSeq=7'));
+    assert.strictEqual(sentMessages.length, 0);
+  });
+  await t('fetches detail and posts a newly discovered article to NEWS_CHANNEL_ID', async () => {
+    store.specialLivestreamPosts.clear();
+    specialLivestreamArticleId = '778';
+    netmarbleRequests.length = 0;
+    sentMessages.length = 0;
+    const res = mockRes();
+    await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    const body = JSON.parse(res.body);
+    assert.strictEqual(body.specialLivestream, 'posted:778');
+    assert.strictEqual(netmarbleRequests.length, 2, 'data-list and data-article should be requested');
+    assert.ok(netmarbleRequests[1].includes('menuSeq=7'));
+    assert.ok(sentMessages[0].url.endsWith('/channels/NEWS1/messages'));
+    assert.strictEqual(sentMessages[0].body.embeds[0].title, 'Version 3.0 Special Livestream');
+    process.env.DISABLE_AUTO_SPECIAL_LIVESTREAM = 'true';
   });
   await t('/reminder delete removes it', async () => {
     const res = mockRes();

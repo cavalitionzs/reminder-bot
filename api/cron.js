@@ -7,9 +7,11 @@ const {
   releaseClaim,
   deactivateReminder,
   removeReminder,
+  hasDeveloperNoteBeenProcessed,
   claimDeveloperNote,
   markDeveloperNoteSent,
   releaseDeveloperNoteClaim,
+  hasSpecialLivestreamBeenProcessed,
   claimSpecialLivestream,
   markSpecialLivestreamSent,
   releaseSpecialLivestreamClaim,
@@ -17,8 +19,8 @@ const {
 const { sendChannelMessage } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
 const { buildAnnouncementPayload } = require('../lib/announce');
-const { findDeveloperNote } = require('../lib/developer_note');
-const { findSpecialLivestream } = require('../lib/special_livestream');
+const { findLatestDeveloperNote, getDeveloperNoteDetail } = require('../lib/developer_note');
+const { findLatestSpecialLivestream, getSpecialLivestreamDetail } = require('../lib/special_livestream');
 
 function safeEqual(a, b) {
   // Hash first so both buffers have equal length for timingSafeEqual.
@@ -89,51 +91,56 @@ module.exports = async (req, res) => {
     if (developerNoteChannel && !config.getBoolean('DISABLE_AUTO_DEVELOPER_NOTE')) {
       let note;
       try {
-        note = await findDeveloperNote();
-        const claimed = await claimDeveloperNote(note.id);
-        if (!claimed) {
+        const latestArticle = await findLatestDeveloperNote();
+        if (await hasDeveloperNoteBeenProcessed(latestArticle.id)) {
           result.developerNote = 'already-posted';
         } else {
-          const highlights = Array.isArray(note.highlights) ? note.highlights.slice(0, 7) : [];
-          const gifts = Array.isArray(note.gifts) ? note.gifts.slice(0, 8) : [];
-          const fields = [];
-          if (highlights.length) {
+          note = await getDeveloperNoteDetail(latestArticle);
+          const claimed = await claimDeveloperNote(note.id);
+          if (!claimed) {
+            result.developerNote = 'already-posted';
+          } else {
+            const highlights = Array.isArray(note.highlights) ? note.highlights.slice(0, 7) : [];
+            const gifts = Array.isArray(note.gifts) ? note.gifts.slice(0, 8) : [];
+            const fields = [];
+            if (highlights.length) {
+              fields.push({
+                name: '✨ Developer Note Highlights',
+                value: highlights.map((item) => `✦ ${item}`).join('\n').slice(0, 1024),
+                inline: false,
+              });
+            }
+            if (gifts.length) {
+              fields.push({
+                name: '🎁 Special Gifts',
+                value: gifts.map((item) => `• ${item}`).join('\n').slice(0, 1024),
+                inline: false,
+              });
+            }
             fields.push({
-              name: '✨ Developer Note Highlights',
-              value: highlights.map((item) => `✦ ${item}`).join('\n').slice(0, 1024),
+              name: '🔗 Read the full Developer Note',
+              value: `[Open Developer Note #${String(note.id)}](${note.url})`,
               inline: false,
             });
-          }
-          if (gifts.length) {
-            fields.push({
-              name: '🎁 Special Gifts',
-              value: gifts.map((item) => `• ${item}`).join('\n').slice(0, 1024),
-              inline: false,
-            });
-          }
-          fields.push({
-            name: '🔗 Read the full Developer Note',
-            value: `[Open Developer Note #${String(note.id)}](${note.url})`,
-            inline: false,
-          });
-          const embed = {
-            title: String(note.title || 'Developer Note').slice(0, 256),
-            url: note.url,
-            description: `🌟 **Greetings, Star Guardians!**\n\nA new Developer Note has arrived.\n📅 ${note.date}`,
-            color: 0x2b8ac6,
-            footer: { text: 'The Seven Deadly Sins: Origin · Developer Note' },
-          };
-          if (fields.length) embed.fields = fields;
-          try {
-            await sendChannelMessage(developerNoteChannel, {
-              embeds: [embed],
-              allowed_mentions: { parse: [] },
-            });
-            await markDeveloperNoteSent(note.id);
-            result.developerNote = `posted:${note.id}`;
-          } catch (sendError) {
-            await releaseDeveloperNoteClaim(note.id).catch(() => {});
-            throw sendError;
+            const embed = {
+              title: String(note.title || 'Developer Note').slice(0, 256),
+              url: note.url,
+              description: `🌟 **Greetings, Star Guardians!**\n\nA new Developer Note has arrived.\n📅 ${note.date}`,
+              color: 0x2b8ac6,
+              footer: { text: 'The Seven Deadly Sins: Origin · Developer Note' },
+            };
+            if (fields.length) embed.fields = fields;
+            try {
+              await sendChannelMessage(developerNoteChannel, {
+                embeds: [embed],
+                allowed_mentions: { parse: [] },
+              });
+              await markDeveloperNoteSent(note.id);
+              result.developerNote = `posted:${note.id}`;
+            } catch (sendError) {
+              await releaseDeveloperNoteClaim(note.id).catch(() => {});
+              throw sendError;
+            }
           }
         }
       } catch (error) {
@@ -146,34 +153,39 @@ module.exports = async (req, res) => {
     }
 
     // Automatically publish the newest Version *.* Special Livestream from menuSeq=7.
-    const livestreamChannel = config.specialLivestreamChannelId;
+    const livestreamChannel = config.newsChannelId;
     if (livestreamChannel && !config.getBoolean('DISABLE_AUTO_SPECIAL_LIVESTREAM')) {
       let livestream;
       try {
-        livestream = await findSpecialLivestream();
-        const claimed = await claimSpecialLivestream(livestream.id);
-        if (!claimed) {
+        const latestArticle = await findLatestSpecialLivestream();
+        if (await hasSpecialLivestreamBeenProcessed(latestArticle.id)) {
           result.specialLivestream = 'already-posted';
         } else {
-          const embed = {
-            title: String(livestream.title || 'Version Special Livestream').slice(0, 256),
-            url: livestream.url,
-            description: `📡 **A new Special Livestream announcement is available!**\n📅 ${livestream.date}`,
-            color: 0x9b59b6,
-            footer: { text: 'The Seven Deadly Sins: Origin · Special Livestream' },
-          };
-          if (livestream.content) embed.fields = [{
-            name: '📋 Announcement',
-            value: String(livestream.content).slice(0, 1024),
-            inline: false,
-          }];
-          try {
-            await sendChannelMessage(livestreamChannel, { embeds: [embed], allowed_mentions: { parse: [] } });
-            await markSpecialLivestreamSent(livestream.id);
-            result.specialLivestream = `posted:${livestream.id}`;
-          } catch (sendError) {
-            await releaseSpecialLivestreamClaim(livestream.id).catch(() => {});
-            throw sendError;
+          livestream = await getSpecialLivestreamDetail(latestArticle);
+          const claimed = await claimSpecialLivestream(livestream.id);
+          if (!claimed) {
+            result.specialLivestream = 'already-posted';
+          } else {
+            const embed = {
+              title: String(livestream.title || 'Version Special Livestream').slice(0, 256),
+              url: livestream.url,
+              description: `📡 **A new Special Livestream announcement is available!**\n📅 ${livestream.date}`,
+              color: 0x9b59b6,
+              footer: { text: 'The Seven Deadly Sins: Origin · Special Livestream' },
+            };
+            if (livestream.content) embed.fields = [{
+              name: '📋 Announcement',
+              value: String(livestream.content).slice(0, 1024),
+              inline: false,
+            }];
+            try {
+              await sendChannelMessage(livestreamChannel, { embeds: [embed], allowed_mentions: { parse: [] } });
+              await markSpecialLivestreamSent(livestream.id);
+              result.specialLivestream = `posted:${livestream.id}`;
+            } catch (sendError) {
+              await releaseSpecialLivestreamClaim(livestream.id).catch(() => {});
+              throw sendError;
+            }
           }
         }
       } catch (error) {

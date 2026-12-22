@@ -11,7 +11,7 @@ The code is grouped by responsibility:
 - `lib/db.js` — PostgreSQL queries and reminder persistence.
 - `lib/discord.js` — Discord signature verification and REST requests.
 - `lib/netmarble.js` — shared HTTP and article parsing helpers for Netmarble.
-- `lib/developer_note.js` and `lib/special_livestream.js` — feature-specific article lookup and parsing.
+- `lib/developer_note.js` and `lib/special_livestream.js` — feature-specific article lookup and parsing. Routine polling fetches only article lists; full article details are fetched only for unseen article IDs.
 - `lib/schedule.js`, `lib/cronplan.js`, and `lib/maintenance.js` — scheduling and maintenance logic.
 - `scripts/` — database setup, command deployment, cron planning, and offline tests.
 
@@ -126,7 +126,7 @@ This creates the `reminders` table (including `role_id`, `kind`, `run_date`, `cr
 
 ### 2. Fill in the local `.env`
 
-Copy `.env.example` to `.env` and fill it in. Generate `CRON_SECRET` with:
+Copy `.env.example` to `.env` and fill it in. `NEWS_CHANNEL_ID` is used for Special Livestream; do not add a separate `SPECIAL_LIVESTREAM_CHANNEL_ID`. Generate `CRON_SECRET` with:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -137,7 +137,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ### 3. Deploy to Vercel
 
 1. Put the whole contents of this folder in the GitHub repository connected to your Vercel project (replacing the old contents). **Do not commit `.env`.**
-2. In Vercel: **Project → Settings → Environment Variables**, add the variables from `.env.example`. The required values are `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ADMIN_USER_ID`, `VICE_ROLE_ID`, `ANNOUNCEMENT_CHANNEL_ID`, `SELF_PROMOTE_CHANNEL_ID`, and `NEWS_CHANNEL_ID`. Configure `BOSS_SCHEDULE_CHANNEL_ID`, `SERVER_RESET_CHANNEL_ID`, and `NEWS_CHANNEL_ID` when those channel features are used. `CATCHUP_MINUTES` and `DEFAULT_TIMEZONE` have defaults. `CLIENT_ID` and `GUILD_ID` are needed locally to register slash commands; add them to Vercel only if your deployment workflow uses them there.
+2. In Vercel: **Project → Settings → Environment Variables**, add the variables from `.env.example`. The required values are `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ADMIN_USER_ID`, `VICE_ROLE_ID`, `ANNOUNCEMENT_CHANNEL_ID`, `SELF_PROMOTE_CHANNEL_ID`, and `NEWS_CHANNEL_ID`. `NEWS_CHANNEL_ID` is the destination for the automatic Special Livestream (`menuSeq=7`) announcements. Configure `BOSS_SCHEDULE_CHANNEL_ID` and `SERVER_RESET_CHANNEL_ID` when those reminder channels are used. `CATCHUP_MINUTES` and `DEFAULT_TIMEZONE` have defaults. `CLIENT_ID` and `GUILD_ID` are needed locally to register slash commands; add them to Vercel only if your deployment workflow uses them there.
 3. Make sure **Framework Preset = Other** and the Root Directory points to this folder.
 4. Redeploy after saving the environment variables.
 
