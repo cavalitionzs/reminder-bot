@@ -123,7 +123,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 1. Put the whole contents of this folder in the GitHub repository connected to your Vercel project (replacing the old contents). **Do not commit `.env`.**
 2. In Vercel: **Project → Settings → Environment Variables**, add:
-   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `BOSS_SCHEDULE_CHANNEL_ID` (optional; light-blue reminder cards), `SERVER_RESET_CHANNEL_ID` (optional; light-purple reminder cards), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
+   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `NEWS_CHANNEL_ID` (channel for automatic menuSeq=7 Version Special Livestream posts), `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `BOSS_SCHEDULE_CHANNEL_ID` (optional; light-blue reminder cards), `SERVER_RESET_CHANNEL_ID` (optional; light-purple reminder cards), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
    (`CLIENT_ID` and `GUILD_ID` are only used locally to register commands.)
 3. Make sure **Framework Preset = Other** and the Root Directory points to this folder.
 4. Redeploy after saving the environment variables.
@@ -319,7 +319,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 1. Put the whole contents of this folder in the GitHub repository connected to your Vercel project (replacing the old contents). **Do not commit `.env`.**
 2. In Vercel: **Project → Settings → Environment Variables**, add:
-   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `BOSS_SCHEDULE_CHANNEL_ID` (optional; light-blue reminder cards), `SERVER_RESET_CHANNEL_ID` (optional; light-purple reminder cards), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
+   `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `NEWS_CHANNEL_ID` (channel for automatic menuSeq=7 Version Special Livestream posts), `ANNOUNCEMENT_CHANNEL_ID` (required for `/find_schedule`), `SELF_PROMOTE_CHANNEL_ID` (required for self-promotion default), `BOSS_SCHEDULE_CHANNEL_ID` (optional; light-blue reminder cards), `SERVER_RESET_CHANNEL_ID` (optional; light-purple reminder cards), `CATCHUP_MINUTES` (optional), `DEFAULT_TIMEZONE`.
    (`CLIENT_ID` and `GUILD_ID` are only used locally to register commands.)
 3. Make sure **Framework Preset = Other** and the Root Directory points to this folder.
 4. Redeploy after saving the environment variables.
