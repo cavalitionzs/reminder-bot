@@ -9,11 +9,15 @@ const {
   claimDeveloperNote,
   markDeveloperNoteSent,
   releaseDeveloperNoteClaim,
+  claimSpecialLivestream,
+  markSpecialLivestreamSent,
+  releaseSpecialLivestreamClaim,
 } = require('../lib/db');
 const { sendChannelMessage } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
 const { buildAnnouncementPayload } = require('../lib/announce');
 const { findDeveloperNote } = require('../lib/developer_note');
+const { findSpecialLivestream } = require('../lib/special_livestream');
 
 function safeEqual(a, b) {
   // Hash first so both buffers have equal length for timingSafeEqual.
@@ -75,7 +79,7 @@ module.exports = async (req, res) => {
 
   const windowMinutes = Math.max(1, Number(process.env.CATCHUP_MINUTES) || 5);
   const nowUtc = DateTime.utc();
-  const result = { checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [], developerNote: 'not-checked' };
+  const result = { checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [], developerNote: 'not-checked', specialLivestream: 'not-checked' };
 
   try {
     // Automatically publish a newly discovered Developer Note. The cron endpoint
@@ -138,6 +142,46 @@ module.exports = async (req, res) => {
       }
     } else {
       result.developerNote = 'skipped-no-channel';
+    }
+
+    // Automatically publish the newest Version *.* Special Livestream from menuSeq=7.
+    const livestreamChannel = process.env.NEWS_CHANNEL_ID;
+    if (livestreamChannel && process.env.DISABLE_AUTO_NEWS_CHANNEL_ID !== 'true') {
+      let livestream;
+      try {
+        livestream = await findSpecialLivestream();
+        const claimed = await claimSpecialLivestream(livestream.id);
+        if (!claimed) {
+          result.specialLivestream = 'already-posted';
+        } else {
+          const embed = {
+            title: String(livestream.title || 'Version Special Livestream').slice(0, 256),
+            url: livestream.url,
+            description: `📡 **A new Special Livestream announcement is available!**\n📅 ${livestream.date}`,
+            color: 0x9b59b6,
+            footer: { text: 'The Seven Deadly Sins: Origin · Special Livestream' },
+          };
+          if (livestream.content) embed.fields = [{
+            name: '📋 Announcement',
+            value: String(livestream.content).slice(0, 1024),
+            inline: false,
+          }];
+          try {
+            await sendChannelMessage(livestreamChannel, { embeds: [embed], allowed_mentions: { parse: [] } });
+            await markSpecialLivestreamSent(livestream.id);
+            result.specialLivestream = `posted:${livestream.id}`;
+          } catch (sendError) {
+            await releaseSpecialLivestreamClaim(livestream.id).catch(() => {});
+            throw sendError;
+          }
+        }
+      } catch (error) {
+        result.specialLivestream = 'error';
+        result.errors.push({ task: 'special-livestream', error: error.message });
+        console.error('Automatic Special Livestream check failed:', error.message);
+      }
+    } else {
+      result.specialLivestream = 'skipped-no-channel';
     }
 
     const reminders = await getActiveReminders();

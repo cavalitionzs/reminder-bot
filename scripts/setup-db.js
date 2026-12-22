@@ -51,6 +51,13 @@ CREATE TABLE IF NOT EXISTS developer_note_posts (
   status VARCHAR(16) NOT NULL DEFAULT 'sending',
   sent_at TIMESTAMPTZ
 );
+
+-- Prevent duplicate automatic Version Special Livestream announcements (menuSeq=7).
+CREATE TABLE IF NOT EXISTS special_livestream_posts (
+  article_id VARCHAR(40) PRIMARY KEY,
+  status VARCHAR(16) NOT NULL DEFAULT 'sending',
+  sent_at TIMESTAMPTZ
+);
 `;
 
 pool
