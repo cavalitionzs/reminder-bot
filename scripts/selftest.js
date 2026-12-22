@@ -97,7 +97,7 @@ global.fetch = async (url, init = {}) => {
       ok: true,
       text: async () => JSON.stringify({ resultData: { article: {
         id: specialLivestreamArticleId, menuSeq: 7,
-        title: 'Version 3.0 Special Livestream', content: '<p>Livestream details</p>', regDate: '1790000000000',
+        title: 'Version 3.0 Special Livestream', content: '<p>Greetings, Star Guardians!</p><p>✦ Official Livestream Schedule</p><ul><li>December 23 (Wed) 11:00 (UTC)</li><li>The livestream will take place simultaneously across the Korean, Japanese, and Global channels.</li></ul><p>✦ Key Highlights</p><ul><li>New Main Story</li><li>New Content</li></ul><p>✦ Special Livestream Guests</p><ul><li>Special guests will join the broadcast.</li></ul>', regDate: '1790000000000',
       } } }),
     };
   }
@@ -457,6 +457,12 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(netmarbleRequests[1].includes('menuSeq=7'));
     assert.ok(sentMessages[0].url.endsWith('/channels/NEWS1/messages'));
     assert.strictEqual(sentMessages[0].body.embeds[0].title, 'Version 3.0 Special Livestream');
+    const livestreamEmbed = sentMessages[0].body.embeds[0];
+    assert.strictEqual(livestreamEmbed.color, 0x2b8ac6);
+    assert.ok(livestreamEmbed.description.includes('Greetings, Star Guardians!'));
+    assert.ok(livestreamEmbed.fields.some((field) => field.name.includes('Official Livestream Schedule')));
+    assert.ok(livestreamEmbed.fields.some((field) => field.name.includes('Key Highlights')));
+    assert.ok(livestreamEmbed.fields.some((field) => field.name.includes('Read the full Special Livestream')));
     process.env.DISABLE_AUTO_SPECIAL_LIVESTREAM = 'true';
   });
   await t('/reminder delete removes it', async () => {

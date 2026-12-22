@@ -166,18 +166,31 @@ module.exports = async (req, res) => {
           if (!claimed) {
             result.specialLivestream = 'already-posted';
           } else {
+            const fields = [];
+            const sectionIcons = {
+              'official livestream schedule': '🗓️',
+              'key highlights': '✨',
+              'special livestream guests': '🎤',
+              'special gifts': '🎁',
+            };
+            for (const section of (livestream.sections || []).slice(0, 5)) {
+              const icon = sectionIcons[String(section.title || '').toLowerCase()] || '✦';
+              const value = (section.items || []).map((item) => `• ${item}`).join('\n').slice(0, 1024);
+              if (value) fields.push({ name: `${icon} ${section.title}`.slice(0, 256), value, inline: false });
+            }
+            fields.push({
+              name: '🔗 Read the full Special Livestream Details',
+              value: `[Open Special Livestream #${String(livestream.id)}](${livestream.url})`,
+              inline: false,
+            });
             const embed = {
               title: String(livestream.title || 'Version Special Livestream').slice(0, 256),
               url: livestream.url,
-              description: `📡 **A new Special Livestream announcement is available!**\n📅 ${livestream.date}`,
-              color: 0x9b59b6,
+              description: `🌟 **Greetings, Star Guardians!**\n\nA new Special Livestream announcement has arrived.\n📅 ${livestream.date}`,
+              color: 0x2b8ac6,
               footer: { text: 'The Seven Deadly Sins: Origin · Special Livestream' },
+              fields,
             };
-            if (livestream.content) embed.fields = [{
-              name: '📋 Announcement',
-              value: String(livestream.content).slice(0, 1024),
-              inline: false,
-            }];
             try {
               await sendChannelMessage(livestreamChannel, { embeds: [embed], allowed_mentions: { parse: [] } });
               await markSpecialLivestreamSent(livestream.id);
