@@ -1,8 +1,9 @@
 require('dotenv').config();
 const { REST, Routes } = require('discord.js');
 const commands = require('../lib/commands');
+const config = require('../lib/config');
 
-const { DISCORD_TOKEN, CLIENT_ID, GUILD_ID } = process.env;
+const { discordToken: DISCORD_TOKEN, clientId: CLIENT_ID, guildId: GUILD_ID } = config;
 if (!DISCORD_TOKEN || !CLIENT_ID || !GUILD_ID) {
   throw new Error('Set DISCORD_TOKEN, CLIENT_ID, and GUILD_ID in your .env file.');
 }

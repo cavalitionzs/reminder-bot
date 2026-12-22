@@ -1,4 +1,5 @@
 const { DateTime, IANAZone } = require('luxon');
+const config = require('../lib/config');
 const {
   verifySignature,
   getRawBody,
@@ -65,7 +66,7 @@ function roleDisplay(roleId, guildId) {
 }
 
 async function handleReminder(interaction) {
-  const defaultTimezone = process.env.DEFAULT_TIMEZONE || 'Asia/Jakarta';
+  const defaultTimezone = config.defaultTimezone;
 
   if (!interaction.guild_id) {
     return reply('This command can only be used in a server.');
@@ -509,7 +510,7 @@ async function handleSelfPromote(interaction, type) {
   const built = buildPromoMessage(type, opts);
   if (built.error) return reply(built.error);
 
-  const channelId = opts.channel || process.env.SELF_PROMOTE_CHANNEL_ID;
+  const channelId = opts.channel || config.selfPromoteChannelId;
   if (!channelId) return reply('select a channel with the `channel` option.');
   const roleId = opts.role || guildId; // the @everyone role has the same id as the server
   const at = momentNextMinute();
@@ -556,7 +557,7 @@ module.exports = async (req, res) => {
     rawBody,
     req.headers['x-signature-ed25519'],
     req.headers['x-signature-timestamp'],
-    process.env.DISCORD_PUBLIC_KEY,
+    config.discordPublicKey,
   );
   if (!ok) {
     res.statusCode = 401;

@@ -1,7 +1,8 @@
 require('dotenv').config();
 const { Pool } = require('pg');
+const config = require('../lib/config');
 
-const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+const url = config.databaseUrl;
 if (!url) throw new Error('Set DATABASE_URL in .env');
 
 const pool = new Pool({

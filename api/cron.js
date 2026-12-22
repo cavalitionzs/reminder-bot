@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const config = require('../lib/config');
 const { DateTime } = require('luxon');
 const {
   getActiveReminders,
@@ -71,21 +72,21 @@ module.exports = async (req, res) => {
   }
 
   // Fail closed: without a configured secret nobody may trigger sends.
-  const secret = process.env.CRON_SECRET;
+  const secret = config.cronSecret;
   if (!secret) return send(500, { error: 'CRON_SECRET is not configured' });
   if (!safeEqual(getProvidedSecret(req), secret)) {
     return send(401, { error: 'Unauthorized' });
   }
 
-  const windowMinutes = Math.max(1, Number(process.env.CATCHUP_MINUTES) || 5);
+  const windowMinutes = config.catchupMinutes;
   const nowUtc = DateTime.utc();
   const result = { checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [], developerNote: 'not-checked', specialLivestream: 'not-checked' };
 
   try {
     // Automatically publish a newly discovered Developer Note. The cron endpoint
     // already runs on the project's external schedule; the DB claim prevents duplicates.
-    const developerNoteChannel = process.env.DEVELOPER_NOTE_CHANNEL_ID || process.env.ANNOUNCEMENT_CHANNEL_ID;
-    if (developerNoteChannel && process.env.DISABLE_AUTO_DEVELOPER_NOTE !== 'true') {
+    const developerNoteChannel = config.developerNoteChannelId;
+    if (developerNoteChannel && !config.getBoolean('DISABLE_AUTO_DEVELOPER_NOTE')) {
       let note;
       try {
         note = await findDeveloperNote();
@@ -145,8 +146,8 @@ module.exports = async (req, res) => {
     }
 
     // Automatically publish the newest Version *.* Special Livestream from menuSeq=7.
-    const livestreamChannel = process.env.NEWS_CHANNEL_ID;
-    if (livestreamChannel && process.env.DISABLE_AUTO_NEWS_CHANNEL_ID !== 'true') {
+    const livestreamChannel = config.specialLivestreamChannelId;
+    if (livestreamChannel && !config.getBoolean('DISABLE_AUTO_SPECIAL_LIVESTREAM')) {
       let livestream;
       try {
         livestream = await findSpecialLivestream();

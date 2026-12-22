@@ -6,6 +6,7 @@ require('dotenv').config();
 const { DateTime } = require('luxon');
 const { getActiveReminders } = require('../lib/db');
 const { buildPlan, DAY_NAMES } = require('../lib/cronplan');
+const config = require('../lib/config');
 
 const WEEK_CALLS = 7 * 24 * 60; // calls per week when running every minute
 const list = (a) => a.join(', ');
@@ -13,7 +14,7 @@ const names = (days) => list(days.map((d) => DAY_NAMES[d]));
 const pad = (n) => String(n).padStart(2, '0');
 
 (async () => {
-  const windowMinutes = Math.max(1, Number(process.env.CATCHUP_MINUTES) || 5);
+  const windowMinutes = config.catchupMinutes;
   const reminders = await getActiveReminders();
   const plan = buildPlan(reminders, DateTime.utc(), windowMinutes);
 
