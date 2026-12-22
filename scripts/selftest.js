@@ -14,6 +14,7 @@ process.env.CRON_SECRET = 'test-secret';
 process.env.DISABLE_AUTO_DEVELOPER_NOTE = 'true';
 process.env.DISABLE_AUTO_SPECIAL_LIVESTREAM = 'true';
 process.env.NEWS_CHANNEL_ID = 'NEWS1';
+process.env.GUILD_ID = 'G1';
 process.env.DISCORD_TOKEN = 'fake-token';
 process.env.ANNOUNCEMENT_CHANNEL_ID = 'ACI1';
 process.env.SELF_PROMOTE_CHANNEL_ID = 'SF1';
@@ -29,6 +30,12 @@ require.cache[dbPath] = {
   id: dbPath, filename: dbPath, loaded: true,
   exports: {
     getActiveReminders: async () => store.reminders.filter((r) => r.is_active !== false).map((r) => ({ ...r })),
+    addAutomatedReminder: async (r) => {
+      if (store.reminders.some((x) => x.source_key === r.source_key)) return [];
+      const row = { id: String(store.nextId++), user_id: null, role_id: null, last_sent_date: null, kind: r.kind, is_active: true, ...r, reminder_time: r.time };
+      store.reminders.push(row);
+      return [{ id: row.id }];
+    },
     addReminder: async (r) => {
       const row = { id: String(store.nextId++), user_id: null, role_id: null, last_sent_date: null, kind: 'reminder', run_date: null, is_active: true, ...r, reminder_time: r.time };
       store.reminders.push(row);
@@ -165,6 +172,19 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
       'Star Fragment x1,000',
       'SSR Crafted Weapon Selection Chest x1',
     ]);
+  });
+
+  console.log('Special Livestream schedule extraction');
+  await t('extracts UTC date/time from Official Livestream Schedule section', async () => {
+    const { extractLivestreamSchedule } = require('../lib/special_livestream');
+    const schedule = extractLivestreamSchedule(
+      'Greetings\\n✦ Official Livestream Schedule\\n• December 23 (Wed) 11:00 (UTC)\\n✦ Key Highlights\\nNew story',
+      '1790000000000',
+    );
+    assert.strictEqual(schedule.length, 1);
+    assert.strictEqual(schedule[0].runDate, '2026-12-23');
+    assert.strictEqual(schedule[0].time, '11:00');
+    assert.strictEqual(schedule[0].scheduledAt, '2026-12-23T11:00:00.000Z');
   });
 
   console.log('Signature');
@@ -430,8 +450,43 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const res = mockRes(); await cron(cronReq({}, '/api/cron?secret=test-secret'), res);
     assert.strictEqual(res.statusCode, 200); assert.strictEqual(sentMessages.length, 1);
   });
+  console.log('Automatic Maintenance Schedule polling');
+  await t('automatically creates the same info and maintenance-finish reminders as /find schedule without duplicates', async () => {
+    store.reminders = [];
+    sentMessages.length = 0;
+    freeze('2026-11-18T04:00:00Z');
+    lookup = async () => ({
+      found: true,
+      item: {
+        article_id: 'MAINT-AUTO-1',
+        title: 'Version 2.5 Maintenance Schedule',
+        status: 'upcoming',
+        start_utc: '2026-11-19T01:00:00.000Z',
+        end_utc: '2026-11-19T09:00:00.000Z',
+        content_text: '✦ Maintenance Schedule\\nNovember 19 01:00 - 09:00 UTC',
+        url: 'https://7origin.netmarble.com/en/news/2/MAINT-AUTO-1',
+      },
+    });
+    let res = mockRes();
+    await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    let body = JSON.parse(res.body);
+    assert.strictEqual(body.maintenanceSchedule, 'scheduled:MAINT-AUTO-1');
+    assert.strictEqual(store.reminders.filter((r) => r.kind === 'maintenance').length, 1);
+    assert.strictEqual(store.reminders.filter((r) => r.kind === 'maintenance_info').length, 1);
+    assert.ok(store.reminders.every((r) => r.channel_id === 'ACI1' && r.role_id === 'G1'));
+
+    res = mockRes();
+    await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    body = JSON.parse(res.body);
+    assert.strictEqual(body.maintenanceSchedule, 'already-scheduled:MAINT-AUTO-1');
+    assert.strictEqual(store.reminders.length, 2, 'source keys prevent duplicate maintenance reminders');
+    store.reminders = [];
+    lookup = async () => ({ found: false });
+    freeze('2026-11-09T02:00:20Z');
+  });
+
   console.log('Automatic Special Livestream polling');
-  await t('uses NEWS_CHANNEL_ID and skips article detail when the latest ID is already processed', async () => {
+  await t('uses NEWS_CHANNEL_ID, reads existing article details for reminder backfill, and skips reposting', async () => {
     process.env.DISABLE_AUTO_SPECIAL_LIVESTREAM = 'false';
     store.specialLivestreamPosts.add(specialLivestreamArticleId);
     netmarbleRequests.length = 0;
@@ -440,9 +495,10 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     const body = JSON.parse(res.body);
     assert.strictEqual(body.specialLivestream, 'already-posted');
-    assert.strictEqual(netmarbleRequests.length, 1, 'only data-list should be requested');
+    assert.strictEqual(netmarbleRequests.length, 2, 'data-list and detail are read to backfill schedule reminders');
     assert.ok(netmarbleRequests[0].includes('menuSeq=7'));
     assert.strictEqual(sentMessages.length, 0);
+    store.reminders = store.reminders.filter((reminder) => reminder.kind !== 'auto_livestream');
   });
   await t('fetches detail and posts a newly discovered article to NEWS_CHANNEL_ID', async () => {
     store.specialLivestreamPosts.clear();
@@ -463,6 +519,16 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(livestreamEmbed.fields.some((field) => field.name.includes('Official Livestream Schedule')));
     assert.ok(livestreamEmbed.fields.some((field) => field.name.includes('Key Highlights')));
     assert.ok(livestreamEmbed.fields.some((field) => field.name.includes('Read the full Special Livestream')));
+    assert.ok(store.reminders.some((reminder) =>
+      reminder.kind === 'auto_livestream' &&
+      reminder.source_key === 'special-livestream:778:2026-12-23T11:00'
+    ), 'livestream reminder should be stored once');
+    const matchingReminders = store.reminders.filter((reminder) =>
+      reminder.source_key === 'special-livestream:778:2026-12-23T11:00'
+    );
+    assert.strictEqual(matchingReminders.length, 1, 'unique source key prevents duplicate reminders');
+    store.reminders = store.reminders.filter((reminder) => reminder.kind !== 'auto_livestream');
+
     process.env.DISABLE_AUTO_SPECIAL_LIVESTREAM = 'true';
   });
   await t('/reminder delete removes it', async () => {

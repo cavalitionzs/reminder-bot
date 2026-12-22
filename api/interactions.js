@@ -141,7 +141,7 @@ async function handleReminder(interaction) {
     const embeds = [...groups.values()].slice(0, 10).map(({ channelId, kind, rows: channelRows }) => {
       const lines = channelRows.map(
         (r) =>
-          `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : String(r.kind || '').startsWith('promo') ? ' 📣' : ''} · ${r.run_date ? `${DAY_NAMES[Number(r.weekday)]} ${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone}` +
+          `**#${r.id}**${r.kind === 'maintenance' ? ' 🔧' : r.kind === 'maintenance_info' ? ' 📢' : r.kind === 'auto_livestream' ? ' 🔴' : String(r.kind || '').startsWith('promo') ? ' 📣' : ''} · ${r.run_date ? `${String(r.run_date).slice(0, 10)} (once)` : isDaily(r) ? 'Daily' : `Every ${DAY_NAMES[Number(r.weekday)]}`} ${r.reminder_time} · ${r.timezone}` +
           `${r.role_id ? ` · role ${roleDisplay(r.role_id, r.guild_id)}` : ''}` +
           `${r.user_id ? ' · mention enabled' : ''}\n└ ${r.message}`,
       );

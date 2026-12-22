@@ -93,6 +93,12 @@ Notes:
 - **After updating: run `npm install`, `npm run setup-db` (adds the `kind` and `run_date` columns and makes `weekday` nullable), then `npm run deploy-commands`, and redeploy.** Without `setup-db`, `/reminder list` and `/maintenance_schedule` will fail because the `kind` column does not exist yet, creating a **daily** reminder will fail because `weekday` is still `NOT NULL`, and creating a **one-time** reminder will fail because `run_date` does not exist.
 - If `/find_schedule` returns `Access Denied`, the site's server is rejecting requests from Vercel's IPs; see the message in `lib/maintenance_checker.js`. The `DETAIL_URL_TEMPLATE` environment variable is still supported.
 
+## Automatic article discovery
+
+The external cron checks Maintenance Schedule articles, Developer Notes, and Special Livestream articles automatically. New maintenance articles are processed like `/find schedule`: the bot creates a one-time `maintenance_info` reminder for the next minute and a one-time `maintenance` reminder for the maintenance end, both in `ANNOUNCEMENT_CHANNEL_ID` and mentioning `@everyone`. Special Livestream articles are announced in `NEWS_CHANNEL_ID`; dates found under **Official Livestream Schedule** (for example `December 23 (Wed) 11:00 (UTC)`) create one-time UTC reminders in the `reminders` table and are delivered to `NEWS_CHANNEL_ID`.
+
+Automatic maintenance and livestream reminders require `GUILD_ID`, their respective channel IDs, and the database migration (`npm run setup-db`). Their `source_key` is unique, so repeated cron runs and redeployments cannot create the same article/date/time reminder twice. Once sent, these one-time rows are deactivated and retained as a duplicate-prevention record. The parser only schedules explicit UTC dates/times; it does not guess missing time zones or dates.
+
 ## Access control and `/reminder help`
 
 | Command                                                                                                | Who can use it                                                                |
@@ -122,11 +128,11 @@ npm install
 npm run setup-db
 ```
 
-This creates the `reminders` table (including `role_id`, `kind`, `run_date`, `created_by_user_id`, and a nullable `weekday`). It is safe to run again and upgrades older tables. Run it again after deploying this update so the creator-tracking column is added.
+This creates/upgrades the `reminders` table (including `role_id`, `kind`, `run_date`, `created_by_user_id`, `source_key`, and a nullable `weekday`), plus the article-processing ledgers. It is safe to run again and upgrades older tables. Run it again after deploying this update so the creator-tracking column is added.
 
 ### 2. Fill in the local `.env`
 
-Copy `.env.example` to `.env` and fill it in. `NEWS_CHANNEL_ID` is used for Special Livestream; do not add a separate `SPECIAL_LIVESTREAM_CHANNEL_ID`. Generate `CRON_SECRET` with:
+Copy `.env.example` to `.env` and fill it in. `NEWS_CHANNEL_ID` is used for Special Livestream announcements and their automatic reminders; `GUILD_ID` is required so those reminders can be stored in the database. Do not add a separate `SPECIAL_LIVESTREAM_CHANNEL_ID`. Generate `CRON_SECRET` with:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -137,7 +143,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ### 3. Deploy to Vercel
 
 1. Put the whole contents of this folder in the GitHub repository connected to your Vercel project (replacing the old contents). **Do not commit `.env`.**
-2. In Vercel: **Project → Settings → Environment Variables**, add the variables from `.env.example`. The required values are `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ADMIN_USER_ID`, `VICE_ROLE_ID`, `ANNOUNCEMENT_CHANNEL_ID`, `SELF_PROMOTE_CHANNEL_ID`, `NEWS_CHANNEL_ID`, and `DEV_NOTES_CHANNEL_ID`. `NEWS_CHANNEL_ID` is the destination for the automatic Special Livestream (`menuSeq=7`) announcements. `DEV_NOTES_CHANNEL_ID` is the dedicated destination for automatic Developer Note posts. Configure `BOSS_SCHEDULE_CHANNEL_ID` and `SERVER_RESET_CHANNEL_ID` when those reminder channels are used. `CATCHUP_MINUTES` and `DEFAULT_TIMEZONE` have defaults. `CLIENT_ID` and `GUILD_ID` are needed locally to register slash commands; add them to Vercel only if your deployment workflow uses them there.
+2. In Vercel: **Project → Settings → Environment Variables**, add the variables from `.env.example`. The required values are `DISCORD_TOKEN`, `DISCORD_PUBLIC_KEY`, `DATABASE_URL`, `CRON_SECRET`, `ADMIN_USER_ID`, `VICE_ROLE_ID`, `GUILD_ID`, `ANNOUNCEMENT_CHANNEL_ID`, `SELF_PROMOTE_CHANNEL_ID`, `NEWS_CHANNEL_ID`, and `DEV_NOTES_CHANNEL_ID`. `NEWS_CHANNEL_ID` is the destination for automatic Special Livestream (`menuSeq=7`) announcements and automatically generated livestream reminders. `GUILD_ID` is the Discord server ID used when inserting those reminders. `ANNOUNCEMENT_CHANNEL_ID` also receives automatic new Maintenance Schedule announcements (the automatic equivalent of `/find schedule`). `DEV_NOTES_CHANNEL_ID` is the dedicated destination for automatic Developer Note posts. Configure `BOSS_SCHEDULE_CHANNEL_ID` and `SERVER_RESET_CHANNEL_ID` when those reminder channels are used. `CATCHUP_MINUTES` and `DEFAULT_TIMEZONE` have defaults. Set `DISABLE_AUTO_FIND_SCHEDULE=true` to pause automatic maintenance discovery; set `DISABLE_AUTO_SPECIAL_LIVESTREAM=true` to pause Special Livestream discovery. `CLIENT_ID` and `GUILD_ID` are needed locally to register slash commands; add them to Vercel only if your deployment workflow uses them there.
 3. Make sure **Framework Preset = Other** and the Root Directory points to this folder.
 4. Redeploy after saving the environment variables.
 

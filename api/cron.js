@@ -3,6 +3,7 @@ const config = require('../lib/config');
 const { DateTime } = require('luxon');
 const {
   getActiveReminders,
+  addAutomatedReminder,
   claimReminder,
   releaseClaim,
   deactivateReminder,
@@ -21,6 +22,7 @@ const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
 const { buildAnnouncementPayload } = require('../lib/announce');
 const { findLatestDeveloperNote, getDeveloperNoteDetail } = require('../lib/developer_note');
 const { findLatestSpecialLivestream, getSpecialLivestreamDetail } = require('../lib/special_livestream');
+const maintenance = require('../lib/maintenance');
 
 function safeEqual(a, b) {
   // Hash first so both buffers have equal length for timingSafeEqual.
@@ -82,9 +84,65 @@ module.exports = async (req, res) => {
 
   const windowMinutes = config.catchupMinutes;
   const nowUtc = DateTime.utc();
-  const result = { checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [], developerNote: 'not-checked', specialLivestream: 'not-checked' };
+  const result = {
+    checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [],
+    developerNote: 'not-checked', specialLivestream: 'not-checked', maintenanceSchedule: 'not-checked',
+    livestreamReminders: [],
+  };
 
   try {
+    // Automatically discover maintenance notices and create the same two
+    // reminders as /find schedule: immediate schedule info + maintenance finish.
+    const maintenanceChannel = config.announcementChannelId;
+    if (maintenanceChannel && config.guildId && !config.getBoolean('DISABLE_AUTO_FIND_SCHEDULE')) {
+      try {
+        const found = await maintenance.findSchedule();
+        if (!found.found) {
+          result.maintenanceSchedule = 'no-schedule-found';
+        } else {
+          const { item } = found;
+          const finishMoment = maintenance.momentFromItem(item);
+          const finishAt = DateTime.fromISO(`${finishMoment.date}T${finishMoment.time}:00`, { zone: 'utc' });
+          if (!finishAt.isValid || finishAt <= nowUtc) {
+            result.maintenanceSchedule = 'schedule-already-ended';
+          } else {
+            const finishKey = `maintenance:${item.article_id}:finish:${finishMoment.date}T${finishMoment.time}`;
+            const finishReminder = await addAutomatedReminder({
+              guild_id: config.guildId,
+              channel_id: maintenanceChannel,
+              role_id: config.guildId,
+              run_date: finishMoment.date,
+              time: finishMoment.time,
+              kind: 'maintenance',
+              source_key: finishKey,
+              message: maintenance.buildFinishAnnouncement(item),
+            });
+
+            const infoMoment = maintenance.momentNextMinute(nowUtc.toMillis());
+            const infoReminder = await addAutomatedReminder({
+              guild_id: config.guildId,
+              channel_id: maintenanceChannel,
+              role_id: config.guildId,
+              run_date: infoMoment.date,
+              time: infoMoment.time,
+              kind: 'maintenance_info',
+              source_key: `maintenance:${item.article_id}:info`,
+              message: maintenance.buildInfoAnnouncement(item),
+            });
+            result.maintenanceSchedule = finishReminder.length || infoReminder.length
+              ? `scheduled:${item.article_id}`
+              : `already-scheduled:${item.article_id}`;
+          }
+        }
+      } catch (error) {
+        result.maintenanceSchedule = 'error';
+        result.errors.push({ task: 'maintenance-schedule', error: error.message });
+        console.error('Automatic maintenance schedule check failed:', error.message);
+      }
+    } else {
+      result.maintenanceSchedule = 'skipped-no-channel-or-guild';
+    }
+
     // Automatically publish a newly discovered Developer Note. The cron endpoint
     // already runs on the project's external schedule; the DB claim prevents duplicates.
     const developerNoteChannel = config.developerNoteChannelId;
@@ -158,10 +216,39 @@ module.exports = async (req, res) => {
       let livestream;
       try {
         const latestArticle = await findLatestSpecialLivestream();
-        if (await hasSpecialLivestreamBeenProcessed(latestArticle.id)) {
+        const alreadyPosted = await hasSpecialLivestreamBeenProcessed(latestArticle.id);
+        // Detail is still read for already-announced articles so deployments can
+        // backfill missing automatic reminders without reposting the announcement.
+        livestream = await getSpecialLivestreamDetail(latestArticle);
+
+          // Create one-time UTC reminders for each published livestream date/time.
+          // source_key is unique in PostgreSQL, so repeated cron runs are harmless.
+          if (config.guildId && livestreamChannel) {
+            for (const slot of livestream.schedule || []) {
+              const scheduledAt = DateTime.fromISO(slot.scheduledAt, { zone: 'utc' });
+              if (!scheduledAt.isValid || scheduledAt <= nowUtc) continue;
+              const sourceKey = `special-livestream:${livestream.id}:${slot.runDate}T${slot.time}`;
+              const created = await addAutomatedReminder({
+                guild_id: config.guildId,
+                channel_id: livestreamChannel,
+                run_date: slot.runDate,
+                time: slot.time,
+                kind: 'auto_livestream',
+                source_key: sourceKey,
+                message: `🔴 **${livestream.title}**\nOfficial Livestream Schedule\n${slot.sourceText}\n\n🔗 ${livestream.url}`,
+              });
+              if (created.length) result.livestreamReminders.push(String(created[0].id));
+            }
+          } else if ((livestream.schedule || []).length) {
+            result.errors.push({
+              task: 'livestream-reminder',
+              error: 'GUILD_ID is required to save automatic livestream reminders.',
+            });
+          }
+
+        if (alreadyPosted) {
           result.specialLivestream = 'already-posted';
         } else {
-          livestream = await getSpecialLivestreamDetail(latestArticle);
           const claimed = await claimSpecialLivestream(livestream.id);
           if (!claimed) {
             result.specialLivestream = 'already-posted';

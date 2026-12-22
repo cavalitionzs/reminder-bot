@@ -43,6 +43,10 @@ ALTER TABLE reminders ADD COLUMN IF NOT EXISTS kind VARCHAR(20) NOT NULL DEFAULT
 -- Original creator, used to authorize creator-only deletion in the designated channel.
 ALTER TABLE reminders ADD COLUMN IF NOT EXISTS created_by_user_id VARCHAR(30);
 
+-- Stable source key prevents the same article schedule from being inserted twice.
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS source_key VARCHAR(160);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reminders_source_key ON reminders (source_key) WHERE source_key IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_reminders_active
   ON reminders (is_active, guild_id, weekday, reminder_time);
 
