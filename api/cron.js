@@ -109,11 +109,28 @@ module.exports = async (req, res) => {
           if (!claimed) {
             result.maintenanceUpdate = 'already-posted';
           } else {
-            const body = String(update.content || '').trim();
+            // Match the compact, line-by-line layout used by the Developer Note
+            // embed. Netmarble's article HTML often contains repeated paragraph
+            // breaks; collapse those so Discord does not render large vertical gaps.
+            const contentLines = String(update.content || '')
+              .replace(/\r\n?/g, '\n')
+              .split('\n')
+              .map((line) => line.replace(/[\t ]+/g, ' ').trim())
+              .filter(Boolean);
+            if (contentLines[0] && /^greetings?,\s*star guardians[.!]?$/i.test(contentLines[0])) {
+              contentLines.shift();
+            }
+            const body = contentLines.join('\n');
+            const intro = `🌟 Greetings, Star Guardians!\n\nA new Maintenance Update has arrived.\n📅 ${update.date}`;
+            const descriptionLimit = 4096;
+            const availableBodyLength = Math.max(0, descriptionLimit - intro.length - 2);
+            const compactBody = body.length > availableBodyLength
+              ? `${body.slice(0, Math.max(0, availableBodyLength - 1)).trimEnd()}…`
+              : body;
             const embed = {
               title: String(update.title || 'Maintenance Schedule').slice(0, 256),
               url: update.url,
-              description: `A new Maintenance Update has been published.\n📅 ${update.date}\n\n${body.length > 3700 ? `${body.slice(0, 3697)}…` : body}`,
+              description: `${intro}\n\n${compactBody}`,
               color: 0x0077be,
               footer: { text: `The Seven Deadly Sins: Origin · Maintenance Update · Article #${update.id}` },
             };
