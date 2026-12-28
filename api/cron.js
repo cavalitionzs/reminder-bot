@@ -136,8 +136,11 @@ module.exports = async (req, res) => {
             };
             try {
               await sendChannelMessage(maintenanceUpdateChannel, {
+                // @everyone must be in message content (not only inside the embed)
+                // and explicitly allowed so Discord generates a real notification.
+                content: '@everyone',
                 embeds: [embed],
-                allowed_mentions: { parse: [] },
+                allowed_mentions: { parse: ['everyone'] },
               });
               await markMaintenanceUpdateSent(update.id);
               result.maintenanceUpdate = `posted:${update.id}`;

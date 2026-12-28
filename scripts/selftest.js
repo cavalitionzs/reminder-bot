@@ -570,6 +570,18 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(b.end.toISOString(), '2026-11-20T05:00:00.000Z');
     assert.strictEqual(checker.parseSchedule(checker.htmlToText('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 10:00 - 18:00 (KST)</p>'), ref), null);
   });
+  await t('checker parses explicit-year schedule in Version 3.0 notice', async () => {
+    const checker = require('../lib/maintenance_checker');
+    const text = checker.htmlToText(
+      '<p>✦ Maintenance Schedule</p>' +
+      '<p>- December 30, 2026 (Wed) 00:00 - 08:00 (UTC) (8 hours)</p>'
+    );
+    const parsed = checker.parseSchedule(text, new Date('2026-12-28T10:00:00Z'));
+    assert.ok(parsed, 'explicit-year schedule should be recognized');
+    assert.strictEqual(parsed.start.toISOString(), '2026-12-30T00:00:00.000Z');
+    assert.strictEqual(parsed.end.toISOString(), '2026-12-30T08:00:00.000Z');
+    assert.strictEqual(parsed.durationInText, 8);
+  });
   await t('parseUtcTime accepts 9:00, "09:00 UTC", ISO; rejects junk', async () => {
     assert.strictEqual(realMaint.parseUtcTime('9:00'), '09:00');
     assert.strictEqual(realMaint.parseUtcTime('09:00 UTC'), '09:00');
