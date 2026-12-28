@@ -63,6 +63,13 @@ CREATE TABLE IF NOT EXISTS special_livestream_posts (
   status VARCHAR(16) NOT NULL DEFAULT 'sending',
   sent_at TIMESTAMPTZ
 );
+
+-- Prevent duplicate automatic Maintenance Update announcements (Notices, menuSeq=2).
+CREATE TABLE IF NOT EXISTS maintenance_update_posts (
+  article_id VARCHAR(40) PRIMARY KEY,
+  status VARCHAR(16) NOT NULL DEFAULT 'sending',
+  sent_at TIMESTAMPTZ
+);
 `;
 
 pool

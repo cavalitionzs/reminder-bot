@@ -16,12 +16,17 @@ const {
   claimSpecialLivestream,
   markSpecialLivestreamSent,
   releaseSpecialLivestreamClaim,
+  hasMaintenanceUpdateBeenProcessed,
+  claimMaintenanceUpdate,
+  markMaintenanceUpdateSent,
+  releaseMaintenanceUpdateClaim,
 } = require('../lib/db');
 const { sendChannelMessage } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
 const { buildAnnouncementPayload } = require('../lib/announce');
 const { findLatestDeveloperNote, getDeveloperNoteDetail } = require('../lib/developer_note');
 const { findLatestSpecialLivestream, getSpecialLivestreamDetail } = require('../lib/special_livestream');
+const { findLatestMaintenanceUpdate, getMaintenanceUpdateDetail } = require('../lib/maintenance_update');
 const maintenance = require('../lib/maintenance');
 
 function safeEqual(a, b) {
@@ -86,11 +91,55 @@ module.exports = async (req, res) => {
   const nowUtc = DateTime.utc();
   const result = {
     checked: 0, sent: [], skipped: 0, expired: [], deleted: [], errors: [],
-    developerNote: 'not-checked', specialLivestream: 'not-checked', maintenanceSchedule: 'not-checked',
+    developerNote: 'not-checked', specialLivestream: 'not-checked', maintenanceUpdate: 'not-checked', maintenanceSchedule: 'not-checked',
     livestreamReminders: [],
   };
 
   try {
+    // Automatically publish a newly discovered Maintenance article from Notices (menuSeq=2).
+    const maintenanceUpdateChannel = config.announcementChannelId;
+    if (maintenanceUpdateChannel && !config.getBoolean('DISABLE_AUTO_MAINTENANCE_UPDATE')) {
+      try {
+        const latestArticle = await findLatestMaintenanceUpdate();
+        if (await hasMaintenanceUpdateBeenProcessed(latestArticle.id)) {
+          result.maintenanceUpdate = 'already-posted';
+        } else {
+          const update = await getMaintenanceUpdateDetail(latestArticle);
+          const claimed = await claimMaintenanceUpdate(update.id);
+          if (!claimed) {
+            result.maintenanceUpdate = 'already-posted';
+          } else {
+            const body = String(update.content || '').trim();
+            const embed = {
+              title: String(update.title || 'Maintenance Schedule').slice(0, 256),
+              url: update.url,
+              description: `A new Maintenance Update has been published.\n📅 ${update.date}\n\n${body.length > 3700 ? `${body.slice(0, 3697)}…` : body}`,
+              color: 0x0077be,
+              footer: { text: `The Seven Deadly Sins: Origin · Maintenance Update · Article #${update.id}` },
+            };
+            try {
+              await sendChannelMessage(maintenanceUpdateChannel, {
+                embeds: [embed],
+                allowed_mentions: { parse: [] },
+              });
+              await markMaintenanceUpdateSent(update.id);
+              result.maintenanceUpdate = `posted:${update.id}`;
+            } catch (sendError) {
+              await releaseMaintenanceUpdateClaim(update.id).catch(() => {});
+              throw sendError;
+            }
+          }
+        }
+      } catch (error) {
+        result.maintenanceUpdate = 'error';
+        result.errors.push({ task: 'maintenance-update', error: error.message });
+        console.error('Automatic Maintenance Update check failed:', error.message);
+      }
+    } else {
+      result.maintenanceUpdate = 'skipped-no-channel';
+    }
+
+
     // Automatically discover maintenance notices and create the same two
     // reminders as /find schedule: immediate schedule info + maintenance finish.
     const maintenanceChannel = config.announcementChannelId;
