@@ -752,10 +752,11 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const long = makeItem(article + '<p>' + 'x'.repeat(5000) + '</p>');
     const msg = realMaint.buildInfoAnnouncement(long);
     assert.ok(msg.length <= realMaint.MAX_ANNOUNCEMENT_LENGTH, msg.length);
-    assert.ok(msg.includes('…') && msg.endsWith('<https://7origin.netmarble.com/en/news/2/393>'));
+    assert.ok(msg.includes('…') && msg.includes('https://7origin.netmarble.com/en/news/2/393'));
+    assert.ok(msg.startsWith('[[MAINTENANCE_FULL]]')); 
     const noUrl = { ...makeItem(), url: undefined, article_id: 393 };
-    assert.ok(realMaint.buildInfoAnnouncement(noUrl).endsWith('<https://7origin.netmarble.com/en/news/2/393>'));
-    assert.ok(!realMaint.buildInfoAnnouncement({ ...makeItem(), url: undefined }).includes('Full details'));
+    assert.ok(realMaint.buildInfoAnnouncement(noUrl).includes('https://7origin.netmarble.com/en/news/2/393')); 
+    assert.ok(!realMaint.buildInfoAnnouncement({ ...makeItem(), url: undefined }).includes('🔗 Source:')); 
   });
   await t('buildFinishAnnouncement without a compensation section is just header + window', async () => {
     const item = { ...makeItem('<p>✦ Maintenance Schedule</p><p>- November 19 (Thu) 01:00 - 09:00 (UTC)</p>') };
