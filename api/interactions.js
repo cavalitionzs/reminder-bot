@@ -7,6 +7,7 @@ const {
 } = require('../lib/discord');
 const {
   addReminder,
+  hasReminderSourceKey,
   listReminders,
   deleteReminder,
   getReminder,
@@ -227,6 +228,12 @@ async function createMaintenanceReminder(interaction) {
 
   const channelId = ANNOUNCEMENT_CHANNEL_ID;
   if (!channelId) return 'Set ANNOUNCEMENT_CHANNEL_ID in the environment before using /find schedule.';
+  const finishSourceKey = `maintenance:${item.article_id}:finish:${date}T${time}`;
+  const infoSourceKey = `maintenance:${item.article_id}:info`;
+  if (await hasReminderSourceKey(finishSourceKey)) {
+    return `Already scheduled or already announced. No duplicate reminder was created.\n└ ${source}`;
+  }
+  const infoAlreadyQueued = await hasReminderSourceKey(infoSourceKey);
   const pendingHere = (await listReminders(guildId)).filter(
     (r) => r.kind === 'maintenance' && String(r.channel_id) === String(channelId),
   );
@@ -258,34 +265,44 @@ async function createMaintenanceReminder(interaction) {
     time,
     timezone: 'UTC',
     kind: 'maintenance',
+    source_key: finishSourceKey,
   });
+  if (!finish.length) {
+    return `This Maintenance Schedule has already been queued or announced. No duplicate reminder was created.\n└ ${source}`;
+  }
 
-  // Reminder 1: "a new maintenance schedule was announced", sent right away
-  // (the cron job picks it up within a minute). Created only together with a
-  // new reminder 2, so running /find schedule again never repeats the news.
+  // Reminder 1 is created only once per article, even if the schedule time
+  // is later revised and a new finish reminder is needed.
   const infoMessage = buildInfoAnnouncement(item);
   let infoNote;
-  try {
-    const now = momentNextMinute();
-    const infoRec = resolveRecurrence(undefined, now.date, now.time, 'UTC');
-    if (infoRec.error) throw new Error(infoRec.error);
-    const info = await addReminder({
-      guild_id: guildId,
-      channel_id: channelId,
-      created_by_user_id: (interaction.member && interaction.member.user && interaction.member.user.id) || (interaction.user && interaction.user.id) || null,
-      user_id: null,
-      role_id: guildId,
-      message: infoMessage,
-      weekday: infoRec.weekday,
-      run_date: infoRec.run_date,
-      time: now.time,
-      timezone: 'UTC',
-      kind: 'maintenance_info',
-    });
-    infoNote = `📢 Reminder 1 (new schedule info) **#${info[0].id}**: sent within about a minute (${now.date} ${now.time} UTC).`;
-  } catch (error) {
-    console.error('Could not create the info reminder:', error);
-    infoNote = `⚠️ Reminder 1 (new schedule info) could not be created: ${error.message}`;
+  if (infoAlreadyQueued) {
+    infoNote = '📢 The schedule announcement for this article was already queued or sent; it will not be repeated.';
+  } else {
+    try {
+      const now = momentNextMinute();
+      const infoRec = resolveRecurrence(undefined, now.date, now.time, 'UTC');
+      if (infoRec.error) throw new Error(infoRec.error);
+      const info = await addReminder({
+        guild_id: guildId,
+        channel_id: channelId,
+        created_by_user_id: (interaction.member && interaction.member.user && interaction.member.user.id) || (interaction.user && interaction.user.id) || null,
+        user_id: null,
+        role_id: guildId,
+        message: infoMessage,
+        weekday: infoRec.weekday,
+        run_date: infoRec.run_date,
+        time: now.time,
+        timezone: 'UTC',
+        kind: 'maintenance_info',
+        source_key: infoSourceKey,
+      });
+      infoNote = info.length
+        ? `📢 Reminder 1 (new schedule info) **#${info[0].id}**: sent within about a minute (${now.date} ${now.time} UTC).`
+        : '📢 The schedule announcement already exists; it will not be repeated.';
+    } catch (error) {
+      console.error('Could not create the info reminder:', error);
+      infoNote = `⚠️ Reminder 1 (new schedule info) could not be created: ${error.message}`;
+    }
   }
 
   const preview = infoMessage.slice(0, 300).replace(/\n/g, '\n> ');
@@ -301,7 +318,7 @@ async function createMaintenanceReminder(interaction) {
       ? `⚠️ This channel already has a maintenance reminder: ${others.join(', ')}. ` +
         'If the schedule changed, update it with `/maintenance-schedule-update`, or delete the outdated one with `/reminder delete`.\n'
       : '') +
-    'Both are deleted automatically after they are sent.\n' +
+    'Sent maintenance reminders are marked inactive and retained to prevent duplicate announcements.\n' +
     `Preview of reminder 1:\n> ${preview}${infoMessage.length > 300 ? '…' : ''}`
   );
 }

@@ -16,17 +16,12 @@ const {
   claimSpecialLivestream,
   markSpecialLivestreamSent,
   releaseSpecialLivestreamClaim,
-  hasMaintenanceUpdateBeenProcessed,
-  claimMaintenanceUpdate,
-  markMaintenanceUpdateSent,
-  releaseMaintenanceUpdateClaim,
 } = require('../lib/db');
 const { sendChannelMessage } = require('../lib/discord');
 const { dueOccurrence, isExpiredOnce } = require('../lib/schedule');
 const { buildAnnouncementPayload } = require('../lib/announce');
 const { findLatestDeveloperNote, getDeveloperNoteDetail } = require('../lib/developer_note');
 const { findLatestSpecialLivestream, getSpecialLivestreamDetail } = require('../lib/special_livestream');
-const { findLatestMaintenanceUpdate, getMaintenanceUpdateDetail } = require('../lib/maintenance_update');
 const maintenance = require('../lib/maintenance');
 
 function safeEqual(a, b) {
@@ -36,16 +31,22 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-// Maintenance schedules and self-promotion announcements are created by commands
-// and are removed once they are done.
-const isManagedKind = (kind) => /^(maintenance|promo)/.test(String(kind || ''));
+// Promotions are removed after sending. Maintenance rows are deactivated and
+// retained so their unique source_key remains a durable deduplication record.
+const isPromoKind = (kind) => /^promo/.test(String(kind || ''));
+const isMaintenanceKind = (kind) => /^maintenance/.test(String(kind || ''));
 
 // A one-time reminder is finished (sent, or missed for good). Maintenance
-// schedules are deleted from the database; regular one-time reminders are
-// only switched off. Falls back to switching off if the delete fails.
-// Returns true when the row was deleted.
+// rows are retained inactive for durable deduplication; promotion rows are
+// deleted, while ordinary reminders are switched off. Returns true if deleted.
 async function finishOneTime(reminder) {
-  if (isManagedKind(reminder.kind)) {
+  if (isMaintenanceKind(reminder.kind)) {
+    // Keep the inactive row: deleting it would also delete source_key, allowing
+    // the next cron poll to recreate and resend the same maintenance notice.
+    await deactivateReminder(reminder.id).catch(() => {});
+    return false;
+  }
+  if (isPromoKind(reminder.kind)) {
     try {
       await removeReminder(reminder.id);
       return true;
@@ -96,69 +97,10 @@ module.exports = async (req, res) => {
   };
 
   try {
-    // Automatically publish a newly discovered Maintenance article from Notices (menuSeq=2).
-    const maintenanceUpdateChannel = config.announcementChannelId;
-    if (maintenanceUpdateChannel && !config.getBoolean('DISABLE_AUTO_MAINTENANCE_UPDATE')) {
-      try {
-        const latestArticle = await findLatestMaintenanceUpdate();
-        if (await hasMaintenanceUpdateBeenProcessed(latestArticle.id)) {
-          result.maintenanceUpdate = 'already-posted';
-        } else {
-          const update = await getMaintenanceUpdateDetail(latestArticle);
-          const claimed = await claimMaintenanceUpdate(update.id);
-          if (!claimed) {
-            result.maintenanceUpdate = 'already-posted';
-          } else {
-            // Match the compact, line-by-line layout used by the Developer Note
-            // embed. Netmarble's article HTML often contains repeated paragraph
-            // breaks; collapse those so Discord does not render large vertical gaps.
-            const contentLines = String(update.content || '')
-              .replace(/\r\n?/g, '\n')
-              .split('\n')
-              .map((line) => line.replace(/[\t ]+/g, ' ').trim())
-              .filter(Boolean);
-            if (contentLines[0] && /^greetings?,\s*star guardians[.!]?$/i.test(contentLines[0])) {
-              contentLines.shift();
-            }
-            const body = contentLines.join('\n');
-            const intro = `🌟 Greetings, Star Guardians!\n\nA new Maintenance Update has arrived.\n📅 ${update.date}`;
-            const descriptionLimit = 4096;
-            const availableBodyLength = Math.max(0, descriptionLimit - intro.length - 2);
-            const compactBody = body.length > availableBodyLength
-              ? `${body.slice(0, Math.max(0, availableBodyLength - 1)).trimEnd()}…`
-              : body;
-            const embed = {
-              title: String(update.title || 'Maintenance Schedule').slice(0, 256),
-              url: update.url,
-              description: `${intro}\n\n${compactBody}`,
-              color: 0x0077be,
-              footer: { text: `The Seven Deadly Sins: Origin · Maintenance Update · Article #${update.id}` },
-            };
-            try {
-              await sendChannelMessage(maintenanceUpdateChannel, {
-                // @everyone must be in message content (not only inside the embed)
-                // and explicitly allowed so Discord generates a real notification.
-                content: '@everyone',
-                embeds: [embed],
-                allowed_mentions: { parse: ['everyone'] },
-              });
-              await markMaintenanceUpdateSent(update.id);
-              result.maintenanceUpdate = `posted:${update.id}`;
-            } catch (sendError) {
-              await releaseMaintenanceUpdateClaim(update.id).catch(() => {});
-              throw sendError;
-            }
-          }
-        }
-      } catch (error) {
-        result.maintenanceUpdate = 'error';
-        result.errors.push({ task: 'maintenance-update', error: error.message });
-        console.error('Automatic Maintenance Update check failed:', error.message);
-      }
-    } else {
-      result.maintenanceUpdate = 'skipped-no-channel';
-    }
-
+    // Maintenance articles are schedule sources, not standalone news announcements.
+    // Only the parsed schedule reminder below is published; this prevents the full
+    // article and the schedule reminder from producing two separate announcements.
+    result.maintenanceUpdate = 'skipped-schedule-only';
 
     // Automatically discover maintenance notices and create the same two
     // reminders as /find schedule: immediate schedule info + maintenance finish.

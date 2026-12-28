@@ -37,10 +37,12 @@ require.cache[dbPath] = {
       return [{ id: row.id }];
     },
     addReminder: async (r) => {
+      if (r.source_key && store.reminders.some((x) => x.source_key === r.source_key)) return [];
       const row = { id: String(store.nextId++), user_id: null, role_id: null, last_sent_date: null, kind: 'reminder', run_date: null, is_active: true, ...r, reminder_time: r.time };
       store.reminders.push(row);
       return [{ id: row.id }];
     },
+    hasReminderSourceKey: async (key) => store.reminders.some((r) => r.source_key === key),
     listReminders: async (g) => store.reminders.filter((r) => r.guild_id === g && r.is_active !== false),
     deleteReminder: async (id, g) => {
       const n = store.reminders.length;
@@ -471,6 +473,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     let body = JSON.parse(res.body);
     assert.strictEqual(body.maintenanceSchedule, 'scheduled:MAINT-AUTO-1');
+    assert.strictEqual(body.maintenanceUpdate, 'skipped-schedule-only');
+    assert.strictEqual(sentMessages.length, 0, 'discovery only queues the schedule reminder; it must not publish a second full-article announcement');
     assert.strictEqual(store.reminders.filter((r) => r.kind === 'maintenance').length, 1);
     assert.strictEqual(store.reminders.filter((r) => r.kind === 'maintenance_info').length, 1);
     assert.ok(store.reminders.every((r) => r.channel_id === 'ACI1' && r.role_id === 'G1'));
@@ -662,7 +666,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     // reminder 1: next minute after "now" (frozen 2026-11-18 04:00:00 -> 04:01)
     assert.strictEqual(info.run_date, '2026-11-18'); assert.strictEqual(info.reminder_time, '04:01'); assert.strictEqual(info.weekday, 3);
     assert.ok(info.message.startsWith('📢 **[Maintenance] Version 1.2 Update Notice**'), info.message);
-    assert.ok(info.message.includes('✦ Maintenance Details'));
+    assert.ok(!info.message.includes('✦ Maintenance Details'));
+    assert.ok(info.message.includes('✦ Maintenance Schedule'));
     assert.ok(info.message.endsWith('🔗 Full details: <https://7origin.netmarble.com/en/news/2/393>'), info.message);
     assert.ok(!fin.message.includes('Full details'));
     const m = lastEdit();
@@ -671,16 +676,27 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(m.body.content.includes(`<#${ANN_CHANNEL}>`));
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: [] });
   });
+  await t('/find schedule and automatic cron share source keys and do not queue duplicates', async () => {
+    store.reminders = [];
+    lookup = async () => ({ found: true, hour: '09:00 UTC', item: makeItem() });
+    await findRun();
+    const before = store.reminders.length;
+    const res = mockRes();
+    await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
+    assert.strictEqual(store.reminders.length, before, 'automatic polling must recognize reminders created manually');
+    assert.strictEqual(JSON.parse(res.body).maintenanceSchedule, 'already-scheduled:393');
+  });
   await t('/find schedule run again does not create duplicates (neither of the two)', async () => {
     await findRun();
     assert.strictEqual(store.reminders.length, 2);
     assert.ok(lastEdit().body.content.includes('Already scheduled'), lastEdit().body.content);
   });
-  await t('/find schedule warns when the same day already has another time (revised notice) and adds both again', async () => {
-    byKind('maintenance')[0].reminder_time = '08:00';
+  await t('/find schedule revised finish time does not resend the article info announcement', async () => {
+    lookup = async () => ({ found: true, hour: '10:00 UTC', item: { ...makeItem(), end_utc: '2026-11-19T10:00:00.000Z' } });
     await findRun();
-    assert.strictEqual(store.reminders.length, 4);
-    assert.ok(lastEdit().body.content.includes('already has a maintenance reminder'), lastEdit().body.content);
+    assert.strictEqual(store.reminders.filter((r) => r.kind === 'maintenance_info').length, 1);
+    assert.strictEqual(store.reminders.filter((r) => r.kind === 'maintenance').length, 2);
+    assert.ok(lastEdit().body.content.includes('already queued or sent'), lastEdit().body.content);
   });
   await t('/find schedule refuses a maintenance that is already over (nothing created)', async () => {
     store.reminders = [];
@@ -705,9 +721,14 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(m.body.embeds[0].description.length <= 4096);
     assert.strictEqual(m.body.embeds[0].color, 0x0077be); // upcoming: ocean blue
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
-    assert.deepStrictEqual(body.deleted, [infoId]);
-    assert.strictEqual(store.reminders.length, 1);
-    assert.strictEqual(store.reminders[0].kind, 'maintenance'); // the finish reminder waits for its time
+    assert.deepStrictEqual(body.deleted, []);
+    assert.strictEqual(store.reminders.length, 2);
+    assert.strictEqual(store.reminders.find((r) => r.id === infoId).is_active, false, 'sent info row is retained inactive as a deduplication record');
+    assert.strictEqual(store.reminders.find((r) => r.kind === 'maintenance').is_active, true); // finish reminder waits for its time
+    const again = mockRes();
+    await cron(cronReq({ authorization: 'Bearer test-secret' }), again);
+    assert.strictEqual(JSON.parse(again.body).maintenanceSchedule, 'already-scheduled:MAINT-AUTO-1');
+    assert.strictEqual(sentMessages.length, 1, 'later cron polls must not recreate or resend the schedule info');
   });
   await t('cron: at the end time the "maintenance complete" message goes out, then it is deleted too', async () => {
     sentMessages.length = 0;
@@ -723,8 +744,9 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.ok(m.body.embeds[0].description.includes('has ended'));
     assert.strictEqual(m.body.embeds[0].color, 0x77dd77); // done: light green
     assert.deepStrictEqual(m.body.allowed_mentions, { parse: ['everyone'], roles: [], users: [] });
-    assert.deepStrictEqual(body.deleted, [finId]);
-    assert.strictEqual(store.reminders.length, 0); // both schedules are gone
+    assert.deepStrictEqual(body.deleted, []);
+    assert.strictEqual(store.reminders.length, 2); // inactive rows remain as deduplication records
+    assert.ok(store.reminders.every((r) => r.is_active === false));
   });
   await t('info message keeps the detail link even when the notice is cut short; link built from article_id if no url', async () => {
     const long = makeItem(article + '<p>' + 'x'.repeat(5000) + '</p>');
@@ -757,16 +779,17 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     assert.strictEqual(body.errors.length, 1); assert.deepStrictEqual(body.deleted, []);
     assert.strictEqual(store.reminders.length, 1);
     const res2 = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res2); // retry
-    assert.deepStrictEqual(JSON.parse(res2.body).deleted, ['201']);
-    assert.strictEqual(store.reminders.length, 0);
+    assert.deepStrictEqual(JSON.parse(res2.body).deleted, []);
+    assert.strictEqual(store.reminders.length, 1);
+    assert.strictEqual(store.reminders[0].is_active, false);
   });
-  await t('a maintenance schedule that was missed is cleaned up (deleted) too', async () => {
+  await t('a maintenance schedule that was missed is retained inactive for deduplication', async () => {
     store.reminders = [maintRow('202')]; sentMessages.length = 0;
     freeze('2026-11-19T10:00:00Z'); // 1 hour late, past the catch-up window
     const res = mockRes(); await cron(cronReq({ authorization: 'Bearer test-secret' }), res);
     const body = JSON.parse(res.body);
-    assert.deepStrictEqual(body.sent, []); assert.deepStrictEqual(body.expired, ['202']); assert.deepStrictEqual(body.deleted, ['202']);
-    assert.strictEqual(store.reminders.length, 0);
+    assert.deepStrictEqual(body.sent, []); assert.deepStrictEqual(body.expired, ['202']); assert.deepStrictEqual(body.deleted, []);
+    assert.strictEqual(store.reminders.length, 1); assert.strictEqual(store.reminders[0].is_active, false);
   });
   await t('a regular one-time reminder is only switched off, not deleted', async () => {
     store.reminders = [maintRow('203', { kind: 'reminder', role_id: null })]; sentMessages.length = 0;
@@ -1009,7 +1032,7 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     const list = await run(mcmd('reminder', [{ name: 'list', type: 1, options: [] }]));
     assert.ok(list.data.content.startsWith('No active'), JSON.stringify(list));
   });
-  await t('update of a maintenance schedule that was already sent+deleted says not found', async () => {
+  await t('update of a maintenance schedule that was already sent+deactivated is refused', async () => {
     const out = await run(mcmd('maintenance-schedule-update', [{ name: 'id', type: 4, value: sentMaintId }, { name: 'time', type: 3, value: '11:00' }]));
     assert.ok(out.data.content.includes('was not found'), out.data.content);
   });
@@ -1034,8 +1057,8 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     sentMessages.length = 0;
     freeze('2026-12-09T10:00:10Z'); assert.deepStrictEqual((await runCron()).sent, []);
     freeze('2026-12-10T10:00:10Z'); const body = await runCron();
-    assert.deepStrictEqual(body.sent, ['301']); assert.deepStrictEqual(body.deleted, ['301']);
-    assert.strictEqual(store.reminders.length, 0);
+    assert.deepStrictEqual(body.sent, ['301']); assert.deepStrictEqual(body.deleted, []);
+    assert.strictEqual(store.reminders.length, 1); assert.strictEqual(store.reminders[0].is_active, false);
   });
   await t('update: date and time together ("10 December 2026" + 11:00)', async () => {
     freeze('2026-12-08T04:00:00Z'); store.reminders = [pend(302)];
@@ -1056,15 +1079,15 @@ async function t(name, fn) { await fn(); passed++; console.log('  ok  -', name);
     out = await upd([{ name: 'id', type: 4, value: 304 }, { name: 'date', type: 3, value: '2026-12-10' }]);
     assert.ok(out.data.content.includes('repeats'), out.data.content);
   });
-  await t('force: the finished message moves to now + 1 minute (09:30 -> 09:31), is sent, then deleted', async () => {
+  await t('force: the finished message moves to now + 1 minute (09:30 -> 09:31), is sent, then retained inactive', async () => {
     freeze('2026-12-09T09:30:20Z'); store.reminders = [pend(310)]; sentMessages.length = 0;
     const out = await frc([{ name: 'id', type: 4, value: 310 }]);
     assert.ok(out.data.content.includes('2026-12-09 10:00 UTC → **2026-12-09 09:31 UTC**'), out.data.content);
     assert.strictEqual(store.reminders[0].run_date, '2026-12-09'); assert.strictEqual(store.reminders[0].reminder_time, '09:31');
     freeze('2026-12-09T09:30:40Z'); assert.deepStrictEqual((await runCron()).sent, []); // not yet
     freeze('2026-12-09T09:31:05Z'); const body = await runCron();
-    assert.deepStrictEqual(body.sent, ['310']); assert.deepStrictEqual(body.deleted, ['310']);
-    assert.strictEqual(store.reminders.length, 0);
+    assert.deepStrictEqual(body.sent, ['310']); assert.deepStrictEqual(body.deleted, []);
+    assert.strictEqual(store.reminders.length, 1); assert.strictEqual(store.reminders[0].is_active, false);
   });
   await t('force: works across midnight and without id when exactly one schedule is pending', async () => {
     freeze('2026-12-09T23:59:30Z'); store.reminders = [pend(311, { run_date: '2026-12-10', reminder_time: '10:00', weekday: 4 })];
